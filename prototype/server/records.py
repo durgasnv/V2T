@@ -9,9 +9,9 @@ import json
 import re
 import time
 import unicodedata
-from datetime import datetime
 from pathlib import Path
 
+from notes import now_iso
 from pipeline import ollama_chat
 
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
@@ -175,6 +175,6 @@ async def extract_record(transcript: str, schema: dict, language: str, captured_
         "problems": problems,
         "model": model,
         "ms": int((time.monotonic() - t0) * 1000),
-        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "at": now_iso(),
         "schema_version": schema.get("version", 1),
     }

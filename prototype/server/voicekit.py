@@ -15,15 +15,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from notes import LANGUAGES, NoteNotFound, NoteStore, decode_to_pcm16
+from notes import LANGUAGES, NoteNotFound, NoteStore, decode_to_pcm16, now_iso
 from pipeline import ollama_chat
 from records import extract_record, load_schemas
 
 NOTES_DIR = Path(os.getenv("NOTES_DIR", Path(__file__).resolve().parent.parent / "notes"))
-
-
-def _now() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def _error(e: Exception) -> str:
@@ -54,7 +50,7 @@ class Toolkit:
             text, model = await asyncio.to_thread(
                 self.transcriber.transcribe_language, pcm, note["language"])
             result = {"text": text, "model": model,
-                      "ms": int((time.monotonic() - t0) * 1000), "at": _now()}
+                      "ms": int((time.monotonic() - t0) * 1000), "at": now_iso()}
         except Exception as e:
             result = {"error": _error(e)}
         return self.store.update(note_id, "transcript", result)

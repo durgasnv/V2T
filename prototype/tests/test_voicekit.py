@@ -115,3 +115,11 @@ def test_cli_capture_list_show(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["record"]["fields"]["amount"] == 400
     assert main(["show", "bad"], toolkit=tk) == 2
     assert main(["capture", str(wav), "--type", "stock", "--lang", "en"], toolkit=tk) == 2
+
+
+def test_stage_times_use_notes_timezone(tmp_path, monkeypatch):
+    import notes as notes_module
+    monkeypatch.setattr(notes_module, "NOTES_TZ", "Asia/Kolkata")
+    note = asyncio.run(make_toolkit(tmp_path).run(ONE_SECOND, "gate_entry", "en"))
+    assert note["transcript"]["at"].endswith("+05:30")
+    assert note["record"]["at"].endswith("+05:30")
