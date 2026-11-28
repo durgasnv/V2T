@@ -108,6 +108,58 @@ ALLOWED_ORIGINS=http://127.0.0.1:8000 .venv/bin/python server/server.py   # in a
 node tests/browser_e2e.mjs ~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome
 ```
 
+## Voice records toolkit (voice note → text → record)
+
+The same server also turns short voice notes into structured records: for example
+*"Ramesh has come for flat 711"* becomes a gate entry `{visitor_name, flat, purpose, phone, time_in}`
+and *"paid rupees 400 for auto fare"* becomes an expense `{amount, purpose, paid_to, paid_at}`.
+It works in three separate stages, and each one can be re-run on its own:
+
+| Stage | What it does | Output |
+|---|---|---|
+| 1 · Capture | Saves the raw recording with time, record type and language | `notes/<date>/<HHMMSS>-<type>-<lang>.wav` |
+| 2 · Transcribe | Whisper, language forced (`en` → `small.en`, `hi` → `small`) | `"transcript"` in the `.json` next to it |
+| 3 · Record | Local AI fills the record type's fields, then code checks them | `"record"`: fields, `complete` / `needs_review`, problems |
+
+The record step never guesses: a field that wasn't said stays empty and is flagged, times come
+from the recording, not the AI, and names that aren't in the transcript are flagged.
+Dictation's "clean up" step is not used for records.
+
+**Web page:** open **http://localhost:8765/notes**, pick the record type and language, hold the
+button, speak, release. You see the transcript, the record (problem fields highlighted) and
+today's notes with playback.
+
+**Command line** (any audio file; run from `prototype/`):
+
+```bash
+.venv/bin/python server/voicekit.py run note.wav --type gate_entry --lang hi   # all 3 stages
+.venv/bin/python server/voicekit.py capture note.m4a --type expense --lang en  # stage 1 → prints id
+.venv/bin/python server/voicekit.py transcribe --all-pending                   # stage 2
+.venv/bin/python server/voicekit.py extract <id> --type expense                # stage 3 (re-run, re-type)
+.venv/bin/python server/voicekit.py list --status needs_review
+.venv/bin/python server/voicekit.py show <id>
+```
+
+**Adding a record type** = adding a file `schemas/<name>.json` (no code). Each field has
+`name`, `description` (shown to the AI), `type` (`string` / `integer` / `number`), `required`,
+optional `pattern` and `digits_only`, and `source` (`spoken`, or `capture_time` to fill it from
+the recording time). Add one `en` and one `hi` example. See `schemas/gate_entry.json`.
+
+**Settings:** `NOTES_DIR` (default `prototype/notes/`, git-ignored: notes contain names and phone
+numbers), `NOTES_TZ` (e.g. `Asia/Kolkata`: **set this on WSL**, which runs in UTC even when Windows
+doesn't), `ASR_MODEL_EN`, `ASR_MODEL_HI`, plus the `LLM_*` settings above. The notes API only
+answers the server's own pages, even when `ALLOWED_ORIGINS="*"` is set for the extension.
+
+**Hindi:** uses the general multilingual Whisper `small` model (first use downloads ~480 MB and
+takes a few minutes). Quality must be checked with real Hindi recordings by a Hindi speaker: put
+them at `tests/gate_hi.wav` / `tests/expense_hi.wav` and `tests/smoke_notes.py` will print the results.
+
+**Speed on this laptop (CPU):** speech-to-text 2–4 s for a 4–10 s note; record 2–4 s with
+`qwen2.5:3b` once warm (the first record after a start takes ~20 s while the model loads).
+
+**Tests:** `.venv/bin/python tests/smoke_notes.py` (server running) checks real English clips;
+`node tests/notes_e2e.mjs <chrome>` drives the `/notes` page with a fake microphone.
+
 ## 2-minute demo script for mentors
 
 1. **The idea (15 s).** "Wispr Flow streams your voice to its cloud. I rebuilt the same flow so it runs entirely on my laptop. No internet, no audio leaves the machine."
