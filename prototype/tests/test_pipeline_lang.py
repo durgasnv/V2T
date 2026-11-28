@@ -1,0 +1,100 @@
+"""Per-language Whisper routing and the shared Ollama call, with fake models (no downloads)."""
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+import pipeline as pipeline_module  # noqa: E402
+from pipeline import Pipeline, ollama_chat  # noqa: E402
+
+PCM = b"\x00\x00" * 16000
+
+
+class Seg:
+    def __init__(self, text):
+        self.text = text
+
+
+class FakeModel:
+    def __init__(self, name):
+        self.name = name
+        self.calls = []
+
+    def transcribe(self, audio, **kwargs):
+        self.calls.append(kwargs)
+        return [Seg(" नमस्ते ")], None
+
+
+class FakeLoader:
+    def __init__(self):
+        self.loaded = []
+        self.models = {}
+
+    def __call__(self, name):
+        self.loaded.append(name)
+        self.models[name] = FakeModel(name)
+        return self.models[name]
+
+
+def test_routes_languages_to_models():
+    loader = FakeLoader()
+    pipe = Pipeline("small.en", loader=loader)
+    text, model = pipe.transcribe_language(PCM, "hi")
+    assert (text, model) == ("नमस्ते", "small")
+    assert loader.models["small"].calls[0]["language"] == "hi"
+
+
+def test_models_load_once():
+    loader = FakeLoader()
+    pipe = Pipeline("small.en", loader=loader)
+    pipe.transcribe_language(PCM, "hi")
+    pipe.transcribe_language(PCM, "hi")
+    pipe.transcribe_language(PCM, "en")
+    assert loader.loaded.count("small") == 1
+    assert loader.loaded == ["small.en", "small"]
+    assert loader.models["small.en"].calls[0]["language"] == "en"
+
+
+def test_unknown_language_rejected():
+    pipe = Pipeline("small.en", loader=FakeLoader())
+    with pytest.raises(ValueError, match="unsupported language: ta"):
+        pipe.transcribe_language(PCM, "ta")
+
+
+def test_ollama_chat_passes_format_and_falls_back(monkeypatch):
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self.payload = payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError("model missing")
+
+        def json(self):
+            return self.payload
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            pass
+
+        async def post(self, _url, json):
+            requests.append(json)
+            if json["model"] == pipeline_module.LLM_MODEL:
+                return FakeResponse(404, {"error": "not found"})
+            return FakeResponse(200, {"message": {"content": "{}"}})
+
+    monkeypatch.setattr(pipeline_module.httpx, "AsyncClient", FakeAsyncClient)
+    result = asyncio.run(ollama_chat([{"role": "user", "content": "x"}], fmt={"type": "object"}))
+    assert requests[0]["format"] == {"type": "object"}
+    assert result == ("{}", pipeline_module.LLM_FALLBACK_MODEL)

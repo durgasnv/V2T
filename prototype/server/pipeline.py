@@ -5,6 +5,8 @@ Here both run on this computer.
 """
 import os
 import re
+import threading
+from typing import Any, Callable
 
 import httpx
 import numpy as np
@@ -19,6 +21,11 @@ LLM_URL = os.getenv("LLM_URL", "http://127.0.0.1:11434/api/chat")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:3b")
 LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "qwen2.5:1.5b")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
+# Voice notes: one Whisper model per language, loaded the first time it is used.
+ASR_MODELS = {
+    "en": os.getenv("ASR_MODEL_EN", ASR_MODEL),
+    "hi": os.getenv("ASR_MODEL_HI", "small"),
+}
 
 CLEANUP_RULES = (
     "You clean up dictated speech so it reads like typed text. "
@@ -136,44 +143,87 @@ def apply_postprocessing(text: str, ctx: dict) -> str:
     return text
 
 
+async def ollama_chat(messages: list[dict], fmt: dict | None = None,
+                      num_predict: int = 256) -> tuple[str, str]:
+    """One chat call to local Ollama -> (content, model used). Falls back if the model is missing."""
+    async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+        async def ask(model: str):
+            body = {
+                "model": model,
+                "stream": False,
+                "keep_alive": "30m",
+                "options": {"temperature": 0, "num_predict": num_predict},
+                "messages": messages,
+            }
+            if fmt is not None:
+                body["format"] = fmt
+            return await client.post(LLM_URL, json=body)
+
+        model = LLM_MODEL
+        r = await ask(model)
+        if r.status_code == 404 and LLM_FALLBACK_MODEL and LLM_FALLBACK_MODEL != LLM_MODEL:
+            model = LLM_FALLBACK_MODEL
+            r = await ask(model)
+        r.raise_for_status()
+        return r.json()["message"]["content"], model
+
+
+def _load_whisper(name: str):
+    from faster_whisper import WhisperModel
+    return WhisperModel(name, device=ASR_DEVICE, compute_type=ASR_COMPUTE_TYPE)
+
+
 class Pipeline:
-    def __init__(self, asr_model: str = ASR_MODEL):
-        from faster_whisper import WhisperModel
-        self.asr = WhisperModel(asr_model, device=ASR_DEVICE, compute_type=ASR_COMPUTE_TYPE)
+    def __init__(self, asr_model: str = ASR_MODEL, loader: Callable[[str], Any] | None = None):
+        self._loader = loader or _load_whisper
+        self._asr_name = asr_model
+        self.asr = self._loader(asr_model)
+        self._models: dict[str, Any] = {asr_model: self.asr}
+        self._load_lock = threading.Lock()
+        self._run_lock = threading.Lock()      # one Whisper run at a time on this CPU
+
+    def _model(self, name: str):
+        with self._load_lock:
+            if name not in self._models:
+                self._models[name] = self._loader(name)
+            return self._models[name]
 
     def transcribe(self, pcm: bytes, language: str | None, prompt: str, hotwords=None) -> str:
         """PCM16 mono 16 kHz bytes -> text."""
         audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
         words = " ".join(_as_list(hotwords)) or None
-        segments, _info = self.asr.transcribe(
-            audio,
-            language=language or None,
-            beam_size=ASR_BEAM,
-            vad_filter=True,
-            initial_prompt=prompt or None,
-            hotwords=words,
-            condition_on_previous_text=False,
-        )
-        return " ".join(s.text.strip() for s in segments).strip()
+        with self._run_lock:
+            segments, _info = self.asr.transcribe(
+                audio,
+                language=language or None,
+                beam_size=ASR_BEAM,
+                vad_filter=True,
+                initial_prompt=prompt or None,
+                hotwords=words,
+                condition_on_previous_text=False,
+            )
+            return " ".join(s.text.strip() for s in segments).strip()
+
+    def transcribe_language(self, pcm: bytes, language: str) -> tuple[str, str]:
+        """Voice notes: PCM16 bytes in a known language -> (raw text, model name). Never auto-detects."""
+        if language not in ASR_MODELS:
+            raise ValueError(f"unsupported language: {language}")
+        name = ASR_MODELS[language]
+        model = self._model(name)
+        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        with self._run_lock:
+            segments, _info = model.transcribe(
+                audio,
+                language=language,
+                beam_size=ASR_BEAM,
+                vad_filter=True,
+                condition_on_previous_text=False,
+            )
+            return " ".join(s.text.strip() for s in segments).strip(), name
 
     async def cleanup(self, raw: str, ctx: dict) -> str:
         """Raw transcript -> polished text via local Ollama. Raises on failure."""
-        async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-            async def ask(model: str):
-                return await client.post(LLM_URL, json={
-                    "model": model,
-                    "stream": False,
-                    "keep_alive": "30m",
-                    "options": {
-                        "temperature": 0,
-                        "num_predict": max(64, len(raw.split()) * 3),
-                    },
-                    "messages": build_cleanup_messages(raw, ctx),
-                })
-
-            r = await ask(LLM_MODEL)
-            if r.status_code == 404 and LLM_FALLBACK_MODEL and LLM_FALLBACK_MODEL != LLM_MODEL:
-                r = await ask(LLM_FALLBACK_MODEL)
-            r.raise_for_status()
-            text = r.json()["message"]["content"].strip().strip("«»\"")
-            return text or raw
+        content, _model = await ollama_chat(build_cleanup_messages(raw, ctx),
+                                            num_predict=max(64, len(raw.split()) * 3))
+        text = content.strip().strip("«»\"")
+        return text or raw
