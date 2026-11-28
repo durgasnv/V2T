@@ -32,8 +32,13 @@ SDK_FILE = HERE.parent / "sdk" / "local-dictation.js"
 
 
 def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
-               shared_secret: str | None = None) -> FastAPI:
+               shared_secret: str | None = None, toolkit=None,
+               notes_origins: set[str] | None = None) -> FastAPI:
     app = FastAPI(title="Local Dictation")
+    if toolkit is not None:
+        from notes_api import add_notes_routes
+        # Never "any origin": notes hold names and phone numbers.
+        add_notes_routes(app, toolkit, notes_origins or set())
     model_lock = asyncio.Lock()             # one Whisper run at a time (CPU-bound)
 
     async def transcribe(pcm: bytes, init: dict, ctx: dict) -> tuple[str, int]:
@@ -154,12 +159,20 @@ def main():
         allowed = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         allowed |= {o.strip() for o in env.split(",") if o.strip()}
     secret = os.getenv("SHARED_SECRET") or None
+    own = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
+    notes_origins = own | {o.strip() for o in env.split(",") if o.strip() and o.strip() != "*"}
     print("Loading Whisper model (first run downloads ~500 MB)…")
     pipeline = Pipeline()
+    from notes import NoteStore
+    from records import load_schemas
+    from voicekit import NOTES_DIR, Toolkit
+    toolkit = Toolkit(NoteStore(NOTES_DIR), pipeline, load_schemas())
     print(f"Ready → open http://localhost:{port}")
     print("Allowed origins:", "ANY (extension mode)" if not allowed else ", ".join(sorted(allowed)))
     # 127.0.0.1 only: other computers on your network cannot reach this server.
-    uvicorn.run(create_app(pipeline, allowed, shared_secret=secret),
+    print(f"Voice notes → http://localhost:{port}/notes  (stored in {NOTES_DIR})")
+    uvicorn.run(create_app(pipeline, allowed, shared_secret=secret, toolkit=toolkit,
+                           notes_origins=notes_origins),
                 host="127.0.0.1", port=port, log_level="warning")
 
 
