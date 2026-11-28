@@ -60,7 +60,7 @@
       <button data-lang="hi" lang="hi">हिंदी</button>
     </div>
     <div class="choices" id="types" role="group" aria-label="Record type"></div>
-    <button id="rec">Hold to record</button>
+    <button id="rec">Click or hold to record</button>
     <div id="status"></div>
   </div>
 
@@ -79,11 +79,11 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const T = {
-  en: { hold: "Hold to record", release: "Release to save", saving: "Transcribing and filling the record…",
+  en: { hold: "Click or hold to record", release: "Recording… release or click to stop", clickStop: "Recording… click to stop", saving: "Transcribing and filling the record…",
         today: "Today", last: "Last note", none: "No notes yet today.", noSpeech: "(no speech heard)",
         complete: "complete", needs_review: "needs review", error: "error", mic: "Microphone not available: ",
         sub: "Record a short voice note. It is saved, written out as text, then turned into a record. Everything stays on this computer." },
-  hi: { hold: "रिकॉर्ड करने के लिए दबाए रखें", release: "सेव करने के लिए छोड़ें", saving: "लिखा जा रहा है…",
+  hi: { hold: "रिकॉर्ड करने के लिए क्लिक करें या दबाए रखें", release: "रिकॉर्ड हो रहा है… रोकने के लिए छोड़ें या क्लिक करें", clickStop: "रिकॉर्ड हो रहा है… रोकने के लिए क्लिक करें", saving: "लिखा जा रहा है…",
         today: "आज", last: "पिछला नोट", none: "आज कोई नोट नहीं।", noSpeech: "(कोई आवाज़ नहीं सुनी)",
         complete: "पूरा", needs_review: "जाँच ज़रूरी", error: "गड़बड़ी", mic: "माइक्रोफ़ोन उपलब्ध नहीं: ",
         sub: "छोटा वॉइस नोट रिकॉर्ड करें। वह सेव होगा, लिखा जाएगा, और रिकॉर्ड बनेगा। सब कुछ इसी कंप्यूटर पर रहता है।" },
@@ -185,10 +185,30 @@ async function stopRec() {
   }
 }
 
-$("rec").addEventListener("pointerdown", (e) => { e.preventDefault(); $("rec").setPointerCapture(e.pointerId); startRec(); });
-["pointerup", "pointercancel"].forEach((ev) => $("rec").addEventListener(ev, () => stopRec()));
+// Two ways to record: click once to start and click again to stop, or hold and release.
+// A press shorter than HOLD_MS counts as a click. A cancelled press (e.g. Chrome's microphone
+// prompt taking focus) also switches to click mode instead of stopping.
+const HOLD_MS = 400;
+let downAt = 0;
+function clickMode() {
+  if (!recording) return;
+  recording.mode = "click";
+  $("rec").textContent = t("clickStop");
+}
+$("rec").addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  if (recording && recording.mode === "click") { stopRec(); return; }
+  downAt = performance.now();
+  try { $("rec").setPointerCapture(e.pointerId); } catch (_) {}
+  startRec();
+});
+$("rec").addEventListener("pointerup", () => {
+  if (!recording || recording.mode === "click") return;
+  if (performance.now() - downAt >= HOLD_MS) stopRec(); else clickMode();
+});
+$("rec").addEventListener("pointercancel", clickMode);
 addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat && e.target === document.body) { e.preventDefault(); startRec(); } });
-addEventListener("keyup", (e) => { if (e.code === "Space" && recording) { e.preventDefault(); stopRec(); } });
+addEventListener("keyup", (e) => { if (e.code === "Space" && recording && recording.mode !== "click") { e.preventDefault(); stopRec(); } });
 
 // ---- showing notes -----------------------------------------------------------------------
 function statusOf(note) {

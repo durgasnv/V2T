@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const chrome = process.argv[2];
+const BASE = process.env.NOTES_URL || "http://127.0.0.1:8765";   // server to test
 const wav = join(here, "gate_en.wav");
 const wavSeconds = (readFileSync(wav).length - 44) / 32000;     // 16 kHz mono 16-bit
 const results = [];
@@ -22,7 +23,7 @@ const browser = await chromium.launch({
 // Browser in India time; the server may run in UTC (WSL default). Times must show in IST.
 const page = await browser.newPage({ timezoneId: "Asia/Kolkata" });
 page.on("pageerror", (e) => console.log("page error:", e.message));
-await page.goto("http://127.0.0.1:8765/notes");
+await page.goto(`${BASE}/notes`);
 await page.waitForSelector('#types button[data-type="gate_entry"]');
 await page.click('#types button[data-type="gate_entry"]');
 await page.click('#langs button[data-lang="en"]');
@@ -45,7 +46,18 @@ check("today's list has the new note", after === before + 1, `${before} → ${af
 const src = await page.locator("#list li audio").first().getAttribute("src");
 check("note audio is playable from the server", !!src && (await page.request.get(new URL(src, page.url()).href)).ok(), src);
 
-const newest = (await (await page.request.get("http://127.0.0.1:8765/v1/notes")).json())[0];
+// Click mode: click once to start, click again to stop (what most people do first).
+await page.click("#rec");
+await page.waitForTimeout((wavSeconds + 1) * 1000);
+const recordingAfterClick = await page.evaluate(() => document.querySelector("#rec").classList.contains("on"));
+check("a single click starts recording (and keeps it going)", recordingAfterClick);
+await page.click("#rec");
+await page.waitForFunction((n) => document.querySelectorAll("#list li audio").length > n, after, { timeout: 90000 }).catch(() => {});
+const afterClick = await page.locator("#list li audio").count();
+check("click to start, click to stop saves a note", afterClick === after + 1,
+      `${after} → ${afterClick}; status: ${await page.textContent("#status")}`);
+
+const newest = (await (await page.request.get(`${BASE}/v1/notes`)).json())[0];
 const ist = new Date(newest.captured_at).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour12: false });
 const shown = await page.locator("#list li .meta").first().textContent();
 check("list time shown in the browser's time zone", shown.includes(ist.slice(0, 5)), `${shown} (expected ${ist})`);
