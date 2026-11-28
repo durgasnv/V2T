@@ -79,3 +79,10 @@ def test_decode_resamples_to_16k(tmp_path):
     assert abs(len(decode_to_pcm16(path.read_bytes())) - 32000) <= 640
     with pytest.raises(ValueError, match="could not decode audio"):
         decode_to_pcm16(b"junk")
+
+
+def test_default_capture_time_uses_notes_timezone(tmp_path, monkeypatch):
+    import notes as notes_module
+    monkeypatch.setattr(notes_module, "NOTES_TZ", "Asia/Kolkata")
+    note = NoteStore(tmp_path).save_audio(ONE_SECOND, "expense", "en")
+    assert note["captured_at"].endswith("+05:30")

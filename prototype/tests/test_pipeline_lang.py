@@ -98,3 +98,12 @@ def test_ollama_chat_passes_format_and_falls_back(monkeypatch):
     result = asyncio.run(ollama_chat([{"role": "user", "content": "x"}], fmt={"type": "object"}))
     assert requests[0]["format"] == {"type": "object"}
     assert result == ("{}", pipeline_module.LLM_FALLBACK_MODEL)
+
+
+def test_broken_byte_characters_removed():
+    class Broken(FakeModel):
+        def transcribe(self, audio, **kwargs):
+            return [Seg("�Paid Rs 400.�")], None
+
+    pipe = Pipeline("small.en", loader=lambda name: Broken(name))
+    assert pipe.transcribe_language(PCM, "en") == ("Paid Rs 400.", "small.en")

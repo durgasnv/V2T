@@ -219,7 +219,9 @@ class Pipeline:
                 vad_filter=True,
                 condition_on_previous_text=False,
             )
-            return " ".join(s.text.strip() for s in segments).strip(), name
+            # Whisper sometimes emits half a multi-byte character as U+FFFD; drop those.
+            text = " ".join(s.text.replace("\ufffd", "").strip() for s in segments).strip()
+            return text, name
 
     async def cleanup(self, raw: str, ctx: dict) -> str:
         """Raw transcript -> polished text via local Ollama. Raises on failure."""

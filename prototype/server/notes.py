@@ -13,9 +13,12 @@ import tempfile
 import wave
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 SAMPLE_RATE = 16000
 LANGUAGES = ("en", "hi")
+# Time zone for capture times, e.g. "Asia/Kolkata". WSL often runs in UTC while Windows does not.
+NOTES_TZ = os.getenv("NOTES_TZ") or None
 ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}/\d{6}-[a-z_]+-[a-z]{2}(-\d+)?$")
 
 
@@ -43,7 +46,8 @@ class NoteStore:
     # ---- writing ----------------------------------------------------------------------------
     def save_audio(self, pcm: bytes, record_type: str, language: str,
                    captured_at: datetime | None = None) -> dict:
-        at = captured_at or datetime.now().astimezone()
+        at = captured_at or (datetime.now(ZoneInfo(NOTES_TZ)) if NOTES_TZ
+                             else datetime.now().astimezone())
         day = self.root / at.strftime("%Y-%m-%d")
         day.mkdir(parents=True, exist_ok=True)
         stem = f"{at.strftime('%H%M%S')}-{record_type}-{language}"
