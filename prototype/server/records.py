@@ -1,0 +1,180 @@
+"""Stage 3 of the voice records toolkit: transcript -> structured record.
+
+Each kind of record (gate entry, expense, ...) is a schema file in schemas/. The local LLM is
+forced to answer in that schema's JSON shape; then code, not the model, checks the answer:
+required fields present, numbers really numbers, formats right, and text values actually
+present in the transcript (so invented names get flagged).
+"""
+import json
+import re
+import time
+import unicodedata
+from datetime import datetime
+from pathlib import Path
+
+from pipeline import ollama_chat
+
+SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
+FIELD_TYPES = {"string", "integer", "number"}
+SOURCES = {"spoken", "capture_time"}
+DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+EXTRACTION_RULES = (
+    "You turn a transcript of a short voice note into a JSON record of type '{title}'. "
+    "Fields:\n{fields}\n"
+    "Rules: copy values as the speaker said them. Use null for anything not said. "
+    "Never guess or invent a value. Write numbers as digits (सात सौ ग्यारह -> 711, "
+    "four hundred -> 400). Keep names in the script they were spoken in. "
+    "Output only the JSON object."
+)
+
+
+def load_schemas(directory: Path = SCHEMAS_DIR) -> dict[str, dict]:
+    schemas = {}
+    for path in sorted(Path(directory).glob("*.json")):
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        problem = _schema_problem(schema, path.stem)
+        if problem:
+            raise ValueError(f"{path.name}: {problem}")
+        schemas[schema["name"]] = schema
+    return schemas
+
+
+def _schema_problem(schema: dict, stem: str) -> str | None:
+    if schema.get("name") != stem:
+        return f"name must be '{stem}'"
+    seen = set()
+    for field in schema.get("fields", []):
+        name = field.get("name")
+        if not name or name in seen:
+            return f"missing or duplicate field name {name!r}"
+        seen.add(name)
+        if field.get("type") not in FIELD_TYPES:
+            return f"field {name}: unknown type {field.get('type')!r}"
+        if field.get("source", "spoken") not in SOURCES:
+            return f"field {name}: unknown source {field.get('source')!r}"
+    return None if seen else "no fields"
+
+
+def _spoken(schema: dict) -> list[dict]:
+    return [f for f in schema["fields"] if f.get("source", "spoken") == "spoken"]
+
+
+def ollama_format(schema: dict) -> dict:
+    """JSON schema for Ollama's `format`: every spoken field present, each may be null."""
+    fields = _spoken(schema)
+    return {
+        "type": "object",
+        "properties": {f["name"]: {"type": [f["type"], "null"], "description": f["description"]}
+                       for f in fields},
+        "required": [f["name"] for f in fields],
+    }
+
+
+def _title(schema: dict) -> str:
+    title = schema.get("title") or {}
+    return title.get("en") or schema["name"] if isinstance(title, dict) else str(title)
+
+
+def build_extraction_messages(transcript: str, schema: dict, language: str) -> list[dict]:
+    fields = "\n".join(
+        f"- {f['name']} ({f['type']}, {'required' if f.get('required') else 'optional'}): "
+        f"{f['description']}" for f in _spoken(schema))
+    messages = [{"role": "system",
+                 "content": EXTRACTION_RULES.format(title=_title(schema), fields=fields)}]
+    examples = schema.get("examples", [])
+    example = next((e for e in examples if e.get("language") == language), None) \
+        or next((e for e in examples if e.get("language") == "en"), None)
+    if example:
+        messages += [
+            {"role": "user", "content": f"Transcript: «{example['transcript']}»"},
+            {"role": "assistant", "content": json.dumps(example["fields"], ensure_ascii=False)},
+        ]
+    messages.append({"role": "user", "content": f"Transcript: «{transcript}»"})
+    return messages
+
+
+def _to_number(value, kind: str):
+    if isinstance(value, bool):
+        raise ValueError
+    if isinstance(value, (int, float)):
+        number = value
+    else:
+        text = str(value).translate(DEVANAGARI_DIGITS)
+        text = re.sub(r"(?i)rs\.?|₹|rupees?|,|\s", "", text)
+        number = float(text)
+    if kind == "integer":
+        if float(number) != int(number):
+            raise ValueError
+        return int(number)
+    return int(number) if float(number).is_integer() else float(number)
+
+
+def _normalise(text: str) -> str:
+    """Case-fold, punctuation/symbols -> space, collapse whitespace (works for Devanagari)."""
+    chars = (" " if unicodedata.category(c)[0] in "PSZ" else c for c in text.casefold())
+    return " ".join("".join(chars).split())
+
+
+def validate(raw: dict, schema: dict, transcript: str, captured_at: str) -> tuple[dict, list[str]]:
+    fields, problems = {}, []
+    heard = _normalise(transcript)
+    for f in schema["fields"]:
+        name = f["name"]
+        if f.get("source", "spoken") == "capture_time":
+            fields[name] = captured_at
+            continue
+        value = raw.get(name)
+        if isinstance(value, str):
+            value = value.strip()
+        if value is None or value == "":
+            fields[name] = None
+            if f.get("required"):
+                problems.append(f"{name}: not said")
+            continue
+        if f["type"] in ("integer", "number"):
+            try:
+                value = _to_number(value, f["type"])
+            except (ValueError, TypeError):
+                fields[name] = value
+                problems.append(f"{name}: not a number")
+                continue
+        else:
+            value = str(value)
+            if f.get("digits_only"):
+                value = re.sub(r"\D", "", value.translate(DEVANAGARI_DIGITS))
+            if f.get("pattern") and not re.fullmatch(f["pattern"], value):
+                fields[name] = value
+                problems.append(f"{name}: invalid format")
+                continue
+            if (not f.get("digits_only") and any(c.isalpha() for c in value)
+                    and _normalise(value) not in heard):
+                problems.append(f"{name}: not found in transcript")
+        fields[name] = value
+    return fields, problems
+
+
+async def extract_record(transcript: str, schema: dict, language: str, captured_at: str,
+                         chat=ollama_chat) -> dict:
+    t0 = time.monotonic()
+    model = None
+    raw: dict = {}
+    if transcript.strip():
+        content, model = await chat(build_extraction_messages(transcript, schema, language),
+                                    fmt=ollama_format(schema))
+        try:
+            raw = json.loads(content)
+        except (json.JSONDecodeError, TypeError):
+            raw = None
+        if not isinstance(raw, dict):
+            raise ValueError("model did not return JSON")
+    fields, problems = validate(raw, schema, transcript, captured_at)
+    return {
+        "fields": fields,
+        "status": "needs_review" if problems else "complete",
+        "problems": problems,
+        "model": model,
+        "ms": int((time.monotonic() - t0) * 1000),
+        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "schema_version": schema.get("version", 1),
+    }

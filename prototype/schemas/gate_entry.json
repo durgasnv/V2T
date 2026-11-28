@@ -1,0 +1,26 @@
+{
+  "name": "gate_entry",
+  "version": 1,
+  "title": {"en": "Gate entry", "hi": "गेट एंट्री"},
+  "fields": [
+    {"name": "visitor_name", "type": "string", "required": true, "source": "spoken",
+     "description": "Name of the person who came to the gate, exactly as said."},
+    {"name": "flat", "type": "string", "required": true, "source": "spoken",
+     "description": "Flat or house number they are visiting, in digits (for example 711 or B-204)."},
+    {"name": "purpose", "type": "string", "required": false, "source": "spoken",
+     "description": "Why they came (delivery, guest, maid, repair...), only if said."},
+    {"name": "phone", "type": "string", "required": false, "source": "spoken",
+     "pattern": "^[6-9]\\d{9}$", "digits_only": true,
+     "description": "The visitor's 10-digit mobile number, in digits, only if said."},
+    {"name": "time_in", "type": "string", "required": false, "source": "capture_time",
+     "description": "When the visitor arrived (taken from the recording time)."}
+  ],
+  "examples": [
+    {"language": "en",
+     "transcript": "Mohan has come for flat 305 to deliver groceries",
+     "fields": {"visitor_name": "Mohan", "flat": "305", "purpose": "deliver groceries", "phone": null}},
+    {"language": "hi",
+     "transcript": "रमेश फ्लैट सात सौ ग्यारह के लिए आए हैं",
+     "fields": {"visitor_name": "रमेश", "flat": "711", "purpose": null, "phone": null}}
+  ]
+}

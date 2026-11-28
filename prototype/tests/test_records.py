@@ -1,0 +1,120 @@
+"""Record types: schema loading, extraction prompt, validation, extraction with a fake LLM."""
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from records import (build_extraction_messages, extract_record, load_schemas,  # noqa: E402
+                     ollama_format, validate)
+
+SCHEMAS = load_schemas()
+GATE = SCHEMAS["gate_entry"]
+EXPENSE = SCHEMAS["expense"]
+TS = "2026-11-28T09:42:15+05:30"
+
+
+class FakeChat:
+    def __init__(self, content):
+        self.content = content
+        self.calls = []
+
+    async def __call__(self, messages, fmt=None, num_predict=256):
+        self.calls.append({"messages": messages, "fmt": fmt})
+        if isinstance(self.content, Exception):
+            raise self.content
+        return self.content, "fake-llm"
+
+
+def test_shipped_schemas_load(tmp_path):
+    assert set(SCHEMAS) == {"gate_entry", "expense"}
+    bad = json.loads((Path(__file__).resolve().parents[1] / "schemas" / "expense.json").read_text())
+    bad["fields"][0]["type"] = "date"
+    (tmp_path / "expense.json").write_text(json.dumps(bad))
+    with pytest.raises(ValueError, match="expense.json"):
+        load_schemas(tmp_path)
+
+
+def test_ollama_format_excludes_capture_time():
+    fmt = ollama_format(GATE)
+    assert set(fmt["properties"]) == {"visitor_name", "flat", "purpose", "phone"}
+    assert fmt["properties"]["flat"]["type"] == ["string", "null"]
+    assert set(fmt["required"]) == {"visitor_name", "flat", "purpose", "phone"}
+
+
+def test_extraction_prompt_has_descriptions_and_language_example():
+    messages = build_extraction_messages("सुरेश फ्लैट 204 के लिए आए हैं", GATE, "hi")
+    everything = "\n".join(m["content"] for m in messages)
+    name_desc = next(f["description"] for f in GATE["fields"] if f["name"] == "visitor_name")
+    assert name_desc in messages[0]["content"]
+    assert "रमेश" in everything
+    assert "सुरेश फ्लैट 204 के लिए आए हैं" in messages[-1]["content"]
+
+
+def test_validate_missing_required_and_capture_time():
+    raw = {"visitor_name": "Ramesh", "flat": None, "purpose": None, "phone": None, "extra": 1}
+    fields, problems = validate(raw, GATE, "Ramesh has come", TS)
+    assert fields["time_in"] == TS
+    assert "extra" not in fields
+    assert problems == ["flat: not said"]
+
+
+@pytest.mark.parametrize("said, expected", [("₹400", 400), ("४००", 400), ("1,200", 1200),
+                                            ("Rs 50", 50), (400, 400), ("12.5", 12.5)])
+def test_number_normalisation(said, expected):
+    raw = {"amount": said, "purpose": "auto fare", "paid_to": None}
+    fields, problems = validate(raw, EXPENSE, "paid for auto fare", TS)
+    assert fields["amount"] == expected
+    assert problems == []
+
+
+def test_number_in_words_is_flagged():
+    raw = {"amount": "four hundred", "purpose": "auto fare", "paid_to": None}
+    fields, problems = validate(raw, EXPENSE, "paid four hundred for auto fare", TS)
+    assert problems == ["amount: not a number"]
+
+
+def test_phone_pattern():
+    base = {"visitor_name": "Ramesh", "flat": "711", "purpose": None}
+    fields, problems = validate({**base, "phone": "98765 43210"}, GATE, "Ramesh flat 711", TS)
+    assert fields["phone"] == "9876543210" and problems == []
+    fields, problems = validate({**base, "phone": "12345"}, GATE, "Ramesh flat 711", TS)
+    assert problems == ["phone: invalid format"]
+
+
+def test_invented_name_flagged():
+    raw = {"visitor_name": "Suresh", "flat": "711", "purpose": None, "phone": None}
+    _fields, problems = validate(raw, GATE, "Ramesh has come for flat 711", TS)
+    assert problems == ["visitor_name: not found in transcript"]
+
+
+def test_empty_transcript_skips_model():
+    chat = FakeChat("{}")
+    record = asyncio.run(extract_record("  ", GATE, "en", TS, chat=chat))
+    assert chat.calls == []
+    assert record["status"] == "needs_review"
+    assert record["model"] is None
+    assert "visitor_name: not said" in record["problems"]
+    assert "flat: not said" in record["problems"]
+
+
+def test_extract_complete_record():
+    chat = FakeChat(json.dumps({"visitor_name": "Ramesh", "flat": "711",
+                                "purpose": "parcel", "phone": None}))
+    record = asyncio.run(extract_record("Ramesh has come for flat 711 with a parcel",
+                                        GATE, "en", TS, chat=chat))
+    assert record["status"] == "complete"
+    assert record["problems"] == []
+    assert record["fields"]["flat"] == "711"
+    assert record["fields"]["time_in"] == TS
+    assert record["model"] == "fake-llm"
+    assert record["schema_version"] == 1
+    assert chat.calls[0]["fmt"] == ollama_format(GATE)
+
+
+def test_non_json_raises():
+    chat = FakeChat("Sure! Here it is")
+    with pytest.raises(ValueError, match="did not return JSON"):
+        asyncio.run(extract_record("Ramesh flat 711", GATE, "en", TS, chat=chat))
