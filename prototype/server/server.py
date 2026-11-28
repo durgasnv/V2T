@@ -29,6 +29,7 @@ MIN_AUDIO_SECONDS = 0.3                     # shorter than this = accidental tap
 PREVIEW_WINDOW_SECONDS = 4                  # live preview shows only the most recent words
 HERE = Path(__file__).resolve().parent
 SDK_FILE = HERE.parent / "sdk" / "local-dictation.js"
+WORKLET_FILE = HERE.parent / "extension" / "pcm16-worklet.js"
 
 
 def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
@@ -74,6 +75,14 @@ def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
     @app.get("/")
     def demo_page():
         return FileResponse(HERE / "static" / "index.html")
+
+    @app.get("/notes")
+    def notes_page():
+        return FileResponse(HERE / "static" / "notes.html")
+
+    @app.get("/pcm16-worklet.js")
+    def worklet():
+        return FileResponse(WORKLET_FILE, media_type="application/javascript")
 
     @app.get("/sdk.js")
     def sdk():

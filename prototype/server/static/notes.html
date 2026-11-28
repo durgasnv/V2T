@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice notes</title>
+<style>
+  :root {
+    --bg: #fafafa; --card: #ffffff; --text: #18181b; --muted: #71717a; --line: #e4e4e7;
+    --accent: #2563eb; --rec: #dc2626; --ok: #16a34a; --warn: #b45309; --warn-bg: #fef3c7; --on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f0f11; --card: #18181b; --text: #f4f4f5; --muted: #a1a1aa; --line: #27272a;
+            --accent: #60a5fa; --rec: #f87171; --ok: #4ade80; --warn: #fbbf24; --warn-bg: #3a2a08; --on-accent: #0f0f11; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans Devanagari", sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 28px 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .choices button { font: inherit; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line);
+                    background: var(--card); color: var(--text); cursor: pointer; }
+  .choices button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  #rec { display: block; width: 100%; margin: 16px 0 8px; padding: 22px; border-radius: 14px; border: 0;
+         font: 600 17px/1.3 inherit; font-family: inherit; background: var(--accent); color: var(--on-accent);
+         cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #rec.on { background: var(--rec); }
+  #rec:disabled { opacity: .6; cursor: wait; }
+  #status { color: var(--muted); font-size: 14px; min-height: 1.5em; }
+  #status.err { color: var(--rec); }
+  .transcript { white-space: pre-wrap; word-break: break-word; margin: 0 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: top; word-break: break-word; }
+  td:first-child { color: var(--muted); width: 38%; }
+  tr.bad td { background: var(--warn-bg); }
+  .problem { display: block; color: var(--warn); font-size: 12px; }
+  .badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; }
+  .badge.complete { color: var(--ok); } .badge.needs_review, .badge.error { color: var(--warn); }
+  .notice { color: var(--warn); }
+  #list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  #list li { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  #list .meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  #list .text { font-size: 14px; margin: 4px 0 6px; word-break: break-word; }
+  audio { width: 100%; height: 32px; }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Voice notes</h1>
+  <p class="sub" id="sub">Record a short voice note. It is saved, written out as text, then turned into a record. Everything stays on this computer.</p>
+
+  <div class="card">
+    <div class="choices" id="langs" role="group" aria-label="Language">
+      <button data-lang="en">English</button>
+      <button data-lang="hi" lang="hi">हिंदी</button>
+    </div>
+    <div class="choices" id="types" role="group" aria-label="Record type"></div>
+    <button id="rec">Hold to record</button>
+    <div id="status"></div>
+  </div>
+
+  <div id="result" hidden>
+    <h2 id="h-result">Last note</h2>
+    <div class="card">
+      <p class="transcript" id="transcript"></p>
+      <div id="record"></div>
+    </div>
+  </div>
+
+  <h2 id="h-today">Today</h2>
+  <ul id="list"></ul>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const T = {
+  en: { hold: "Hold to record", release: "Release to save", saving: "Transcribing and filling the record…",
+        today: "Today", last: "Last note", none: "No notes yet today.", noSpeech: "(no speech heard)",
+        complete: "complete", needs_review: "needs review", error: "error", mic: "Microphone not available: ",
+        sub: "Record a short voice note. It is saved, written out as text, then turned into a record. Everything stays on this computer." },
+  hi: { hold: "रिकॉर्ड करने के लिए दबाए रखें", release: "सेव करने के लिए छोड़ें", saving: "लिखा जा रहा है…",
+        today: "आज", last: "पिछला नोट", none: "आज कोई नोट नहीं।", noSpeech: "(कोई आवाज़ नहीं सुनी)",
+        complete: "पूरा", needs_review: "जाँच ज़रूरी", error: "गड़बड़ी", mic: "माइक्रोफ़ोन उपलब्ध नहीं: ",
+        sub: "छोटा वॉइस नोट रिकॉर्ड करें। वह सेव होगा, लिखा जाएगा, और रिकॉर्ड बनेगा। सब कुछ इसी कंप्यूटर पर रहता है।" },
+};
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (_) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (_) {} },
+};
+let lang = store.get("vn-lang") === "hi" ? "hi" : "en";
+let types = [], type = store.get("vn-type");
+const t = (k) => T[lang][k];
+const status = (text, err) => { $("status").textContent = text || ""; $("status").className = err ? "err" : ""; };
+const label = (name) => name.replace(/_/g, " ");
+const today = () => new Date().toLocaleDateString("sv-SE");   // YYYY-MM-DD in local time
+
+function render() {
+  document.documentElement.lang = lang;
+  for (const b of $("langs").children) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
+  $("types").innerHTML = "";
+  for (const rt of types) {
+    const b = document.createElement("button");
+    b.textContent = (rt.title && (rt.title[lang] || rt.title.en)) || label(rt.name);
+    b.dataset.type = rt.name;
+    b.setAttribute("aria-pressed", String(rt.name === type));
+    b.onclick = () => { type = rt.name; store.set("vn-type", type); render(); };
+    $("types").appendChild(b);
+  }
+  if (!recording) $("rec").textContent = t("hold");
+  $("h-today").textContent = t("today"); $("h-result").textContent = t("last"); $("sub").textContent = t("sub");
+}
+$("langs").onclick = (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  lang = b.dataset.lang; store.set("vn-lang", lang); render(); loadList();
+};
+
+// ---- recording: mic -> 16 kHz PCM16 frames (same worklet as the dictation SDK) -> WAV ----------
+let recording = null;
+async function startRec() {
+  if (recording || $("rec").disabled) return;
+  recording = { frames: [], stopped: false };
+  const r = recording;
+  $("rec").classList.add("on"); $("rec").textContent = t("release"); status("");
+  try {
+    r.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    r.ctx = new AudioContext();
+    await r.ctx.audioWorklet.addModule("/pcm16-worklet.js");
+    r.node = new AudioWorkletNode(r.ctx, "pcm16-capture");
+    r.node.port.onmessage = (e) => r.frames.push(new Int16Array(e.data));
+    r.ctx.createMediaStreamSource(r.stream).connect(r.node);
+    if (r.stopped) stopRec();
+  } catch (err) {
+    cleanup(r); recording = null; resetButton();
+    status(t("mic") + (err && err.message || err), true);
+  }
+}
+function cleanup(r) {
+  try { r.node && r.node.disconnect(); } catch (_) {}
+  r.stream && r.stream.getTracks().forEach((tr) => tr.stop());
+  r.ctx && r.ctx.close().catch(() => {});
+}
+function resetButton() { $("rec").classList.remove("on"); $("rec").textContent = t("hold"); }
+
+function toWav(frames) {
+  const samples = frames.reduce((n, f) => n + f.length, 0);
+  const buf = new ArrayBuffer(44 + samples * 2), v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + samples * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, samples * 2, true);
+  let o = 44; for (const f of frames) { new Int16Array(buf, o, f.length).set(f); o += f.length * 2; }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+async function stopRec() {
+  const r = recording; if (!r) return;
+  r.stopped = true;
+  if (!r.node) return;                       // mic still starting; startRec finishes the stop
+  recording = null;
+  await new Promise((res) => setTimeout(res, 120));   // let the last frames arrive
+  cleanup(r); resetButton();
+  if (!type) { status("Pick a record type first", true); return; }
+  $("rec").disabled = true; status(t("saving"));
+  try {
+    const res = await fetch(`/v1/notes?type=${encodeURIComponent(type)}&lang=${lang}`,
+                            { method: "POST", body: toWav(r.frames), headers: { "Content-Type": "audio/wav" } });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || res.statusText);
+    showNote(body); status("");
+    loadList();
+  } catch (err) {
+    status(err.message, true);
+  } finally {
+    $("rec").disabled = false;
+  }
+}
+
+$("rec").addEventListener("pointerdown", (e) => { e.preventDefault(); $("rec").setPointerCapture(e.pointerId); startRec(); });
+["pointerup", "pointercancel"].forEach((ev) => $("rec").addEventListener(ev, () => stopRec()));
+addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat && e.target === document.body) { e.preventDefault(); startRec(); } });
+addEventListener("keyup", (e) => { if (e.code === "Space" && recording) { e.preventDefault(); stopRec(); } });
+
+// ---- showing notes -----------------------------------------------------------------------
+function statusOf(note) {
+  const rec = note.record || {};
+  return rec.status || (rec.error ? "error" : "");
+}
+function badge(s) {
+  const b = document.createElement("span"); b.className = "badge " + s; b.textContent = t(s) || s; return b;
+}
+function showNote(note) {
+  $("result").hidden = false;
+  const tr = note.transcript || {};
+  $("transcript").textContent = tr.error ? "⚠ " + tr.error : (tr.text || t("noSpeech"));
+  const box = $("record"); box.innerHTML = "";
+  const rec = note.record || {};
+  if (rec.error) {
+    const p = document.createElement("p"); p.className = "notice"; p.textContent = "⚠ " + rec.error; box.appendChild(p); return;
+  }
+  box.appendChild(badge(rec.status));
+  const table = document.createElement("table");
+  const problems = rec.problems || [];
+  for (const [name, value] of Object.entries(rec.fields || {})) {
+    const row = table.insertRow(), probs = problems.filter((p) => p.startsWith(name + ":"));
+    if (probs.length) row.className = "bad";
+    row.insertCell().textContent = label(name);
+    const cell = row.insertCell();
+    cell.append(value == null ? "—" : String(value));
+    probs.forEach((p) => { const s = document.createElement("span"); s.className = "problem"; s.textContent = p; cell.appendChild(s); });
+  }
+  box.appendChild(table);
+}
+
+async function loadList() {
+  const res = await fetch(`/v1/notes?date=${today()}`);
+  const notes = res.ok ? await res.json() : [];
+  const list = $("list"); list.innerHTML = "";
+  if (!notes.length) { const li = document.createElement("li"); li.className = "muted"; li.textContent = t("none"); list.appendChild(li); return; }
+  for (const n of notes) {
+    const li = document.createElement("li");
+    const meta = document.createElement("div"); meta.className = "meta";
+    const time = n.captured_at.slice(11, 19);
+    const rt = types.find((x) => x.name === n.record_type);
+    meta.append(time, " · ", (rt && rt.title && (rt.title[lang] || rt.title.en)) || label(n.record_type), " · ", n.language);
+    if (statusOf(n)) meta.appendChild(badge(statusOf(n)));
+    const text = document.createElement("div"); text.className = "text";
+    text.textContent = (n.transcript && (n.transcript.text || n.transcript.error)) || "";
+    const audio = document.createElement("audio"); audio.controls = true; audio.preload = "none";
+    audio.src = `/v1/notes/${n.id}/audio`;
+    li.append(meta, text, audio);
+    li.onclick = (e) => { if (e.target.tagName !== "AUDIO") showNote(n); };
+    list.appendChild(li);
+  }
+}
+
+(async () => {
+  try {
+    const res = await fetch("/v1/record-types");
+    types = await res.json();
+  } catch (_) { types = []; }
+  if (!types.some((x) => x.name === type)) type = types.length ? types[0].name : null;
+  render(); loadList();
+})();
+</script>
+</body>
+</html>

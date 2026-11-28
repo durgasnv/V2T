@@ -109,3 +109,12 @@ def test_record_types(client):
 
 def test_dictation_still_served(client):
     assert "Local Dictation" in client.get("/").text
+
+
+def test_serves_notes_page(client):
+    page = client.get("/notes")
+    assert page.status_code == 200
+    assert "Voice notes" in page.text and "/v1/record-types" in page.text
+    worklet = client.get("/pcm16-worklet.js")
+    assert "registerProcessor" in worklet.text
+    assert worklet.headers["content-type"].startswith("application/javascript")
