@@ -19,7 +19,8 @@ const browser = await chromium.launch({
   args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
          `--use-file-for-fake-audio-capture=${wav}`],
 });
-const page = await browser.newPage();
+// Browser in India time; the server may run in UTC (WSL default). Times must show in IST.
+const page = await browser.newPage({ timezoneId: "Asia/Kolkata" });
 page.on("pageerror", (e) => console.log("page error:", e.message));
 await page.goto("http://127.0.0.1:8765/notes");
 await page.waitForSelector('#types button[data-type="gate_entry"]');
@@ -43,6 +44,11 @@ const after = await page.locator("#list li audio").count();
 check("today's list has the new note", after === before + 1, `${before} → ${after}`);
 const src = await page.locator("#list li audio").first().getAttribute("src");
 check("note audio is playable from the server", !!src && (await page.request.get(new URL(src, page.url()).href)).ok(), src);
+
+const newest = (await (await page.request.get("http://127.0.0.1:8765/v1/notes")).json())[0];
+const ist = new Date(newest.captured_at).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour12: false });
+const shown = await page.locator("#list li .meta").first().textContent();
+check("list time shown in the browser's time zone", shown.includes(ist.slice(0, 5)), `${shown} (expected ${ist})`);
 
 await browser.close();
 console.log(`\n${results.filter(Boolean).length}/${results.length} checks passed`);

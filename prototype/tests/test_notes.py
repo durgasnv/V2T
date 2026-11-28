@@ -86,3 +86,11 @@ def test_default_capture_time_uses_notes_timezone(tmp_path, monkeypatch):
     monkeypatch.setattr(notes_module, "NOTES_TZ", "Asia/Kolkata")
     note = NoteStore(tmp_path).save_audio(ONE_SECOND, "expense", "en")
     assert note["captured_at"].endswith("+05:30")
+
+
+def test_list_orders_by_real_time_across_time_zones(tmp_path):
+    store = NoteStore(tmp_path)
+    ist_evening = store.save_audio(ONE_SECOND, "expense", "en", AT.replace(hour=21, minute=0))["id"]   # 15:30 UTC
+    utc_later = store.save_audio(ONE_SECOND, "expense", "en",
+                                 datetime(2026, 11, 28, 16, 0, tzinfo=timezone.utc))["id"]
+    assert [n["id"] for n in store.list()] == [utc_later, ist_evening]

@@ -2,8 +2,11 @@
 
 Notes hold personal data (names, phone numbers), so these routes accept requests only from
 the server's own pages, even when the dictation socket is open to every site (extension mode).
-Requests without an Origin header (curl or scripts on this machine) are allowed.
+Requests without an Origin header (curl or scripts on this machine) are allowed when they
+address the server as localhost/127.0.0.1.
 """
+from urllib.parse import urlparse
+
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -14,10 +17,16 @@ MIN_SECONDS = 0.3
 
 
 def add_notes_routes(app: FastAPI, toolkit, allowed_origins: set[str]) -> None:
+    # Same-origin GETs carry no Origin header, so also pin Host: a DNS-rebinding page
+    # (evil.example re-pointed at 127.0.0.1) arrives with its own name in Host.
+    allowed_hosts = {urlparse(o).netloc for o in allowed_origins}
+
     def same_origin_only(request: Request) -> None:
         origin = request.headers.get("origin")
         if origin is not None and origin not in allowed_origins:
             raise HTTPException(403, "origin not allowed")
+        if request.headers.get("host") not in allowed_hosts:
+            raise HTTPException(403, "host not allowed")
 
     router = APIRouter(dependencies=[Depends(same_origin_only)])
 

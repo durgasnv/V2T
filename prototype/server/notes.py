@@ -116,7 +116,9 @@ class NoteStore:
             if status and (note.get("record") or {}).get("status") != status:
                 continue
             notes.append(note)
-        return sorted(notes, key=lambda n: (n["captured_at"], n["id"]), reverse=True)
+        # Compare real instants: notes saved under different time zones still sort correctly.
+        return sorted(notes, key=lambda n: (datetime.fromisoformat(n["captured_at"]), n["id"]),
+                      reverse=True)
 
 
 def decode_to_pcm16(source: Path | bytes) -> bytes:

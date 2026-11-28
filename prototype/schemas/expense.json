@@ -18,6 +18,6 @@
      "fields": {"amount": 250, "purpose": "vegetables", "paid_to": "Raju"}},
     {"language": "hi",
      "transcript": "ऑटो के किराए के लिए चार सौ रुपये दिए",
-     "fields": {"amount": 400, "purpose": "ऑटो का किराया", "paid_to": null}}
+     "fields": {"amount": 400, "purpose": "ऑटो के किराए", "paid_to": null}}
   ]
 }

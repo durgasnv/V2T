@@ -78,10 +78,12 @@ class Toolkit:
 
     def pending(self, stage: str) -> list[str]:
         notes = self.store.list()
+        # A stage is pending if it never ran or it failed (e.g. Ollama was off): retry those.
         if stage == "transcribe":
-            return [n["id"] for n in notes if "transcript" not in n]
+            return [n["id"] for n in notes if "text" not in (n.get("transcript") or {})]
         return [n["id"] for n in notes
-                if "text" in (n.get("transcript") or {}) and "record" not in n]
+                if "text" in (n.get("transcript") or {})
+                and ("record" not in n or "error" in n["record"])]
 
 
 def _build_toolkit() -> Toolkit:
@@ -118,7 +120,7 @@ def _print_note(note: dict) -> None:
 def main(argv: list[str] | None = None, toolkit: Toolkit | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        tk =toolkit or _build_toolkit()
+        tk = toolkit or _build_toolkit()
         if args.cmd in ("capture", "run"):
             at = datetime.fromisoformat(args.at) if args.at else None
             tk._check(args.type, args.lang)

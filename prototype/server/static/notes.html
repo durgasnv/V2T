@@ -97,7 +97,11 @@ let types = [], type = store.get("vn-type");
 const t = (k) => T[lang][k];
 const status = (text, err) => { $("status").textContent = text || ""; $("status").className = err ? "err" : ""; };
 const label = (name) => name.replace(/_/g, " ");
-const today = () => new Date().toLocaleDateString("sv-SE");   // YYYY-MM-DD in local time
+// Dates and times are shown in the BROWSER's time zone, from each note's ISO time + offset,
+// so they are right even when the server runs in UTC (common on WSL).
+const localDate = (iso) => new Date(iso).toLocaleDateString("sv-SE");   // YYYY-MM-DD
+const localTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const isIsoTime = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v);
 
 function render() {
   document.documentElement.lang = lang;
@@ -211,21 +215,24 @@ function showNote(note) {
     if (probs.length) row.className = "bad";
     row.insertCell().textContent = label(name);
     const cell = row.insertCell();
-    cell.append(value == null ? "—" : String(value));
+    cell.append(value == null ? "—" : isIsoTime(value) ? localDate(value) + " " + localTime(value) : String(value));
     probs.forEach((p) => { const s = document.createElement("span"); s.className = "problem"; s.textContent = p; cell.appendChild(s); });
   }
   box.appendChild(table);
 }
 
 async function loadList() {
-  const res = await fetch(`/v1/notes?date=${today()}`);
-  const notes = res.ok ? await res.json() : [];
+  let notes = [];
+  try {
+    const res = await fetch("/v1/notes");
+    if (res.ok) notes = (await res.json()).filter((n) => localDate(n.captured_at) === localDate(new Date().toISOString()));
+  } catch (_) { /* server unreachable: show the empty list */ }
   const list = $("list"); list.innerHTML = "";
   if (!notes.length) { const li = document.createElement("li"); li.className = "muted"; li.textContent = t("none"); list.appendChild(li); return; }
   for (const n of notes) {
     const li = document.createElement("li");
     const meta = document.createElement("div"); meta.className = "meta";
-    const time = n.captured_at.slice(11, 19);
+    const time = localTime(n.captured_at);
     const rt = types.find((x) => x.name === n.record_type);
     meta.append(time, " · ", (rt && rt.title && (rt.title[lang] || rt.title.en)) || label(n.record_type), " · ", n.language);
     if (statusOf(n)) meta.appendChild(badge(statusOf(n)));

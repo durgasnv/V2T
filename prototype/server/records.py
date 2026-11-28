@@ -6,6 +6,7 @@ required fields present, numbers really numbers, formats right, and text values 
 present in the transcript (so invented names get flagged).
 """
 import json
+import math
 import re
 import time
 import unicodedata
@@ -103,6 +104,8 @@ def _to_number(value, kind: str):
         text = str(value).translate(DEVANAGARI_DIGITS)
         text = re.sub(r"(?i)rs\.?|₹|rupees?|,|\s", "", text)
         number = float(text)
+    if not math.isfinite(float(number)):
+        raise ValueError
     if kind == "integer":
         if float(number) != int(number):
             raise ValueError
@@ -114,6 +117,21 @@ def _normalise(text: str) -> str:
     """Case-fold, punctuation/symbols -> space, collapse whitespace (works for Devanagari)."""
     chars = (" " if unicodedata.category(c)[0] in "PSZ" else c for c in text.casefold())
     return " ".join("".join(chars).split())
+
+
+def _digits(text: str) -> str:
+    return re.sub(r"\D", "", text.translate(DEVANAGARI_DIGITS))
+
+
+def _not_heard(value: str, field: dict, heard: str) -> bool:
+    """True when a string value can't have come from the transcript (catches invented values)."""
+    if not field.get("digits_only") and any(c.isalpha() for c in value) \
+            and _normalise(value) not in heard:
+        return True
+    # Digits must match when the transcript has digits too (spoken words like "seven eleven"
+    # can't be checked this way, so they are left alone).
+    digits, heard_digits = _digits(value), _digits(heard)
+    return bool(digits and heard_digits and digits not in heard_digits)
 
 
 def validate(raw: dict, schema: dict, transcript: str, captured_at: str) -> tuple[dict, list[str]]:
@@ -135,8 +153,8 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str) -> tupl
         if f["type"] in ("integer", "number"):
             try:
                 value = _to_number(value, f["type"])
-            except (ValueError, TypeError):
-                fields[name] = value
+            except (ValueError, TypeError, OverflowError):
+                fields[name] = value if isinstance(value, str) else str(value)
                 problems.append(f"{name}: not a number")
                 continue
         else:
@@ -147,8 +165,7 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str) -> tupl
                 fields[name] = value
                 problems.append(f"{name}: invalid format")
                 continue
-            if (not f.get("digits_only") and any(c.isalpha() for c in value)
-                    and _normalise(value) not in heard):
+            if _not_heard(value, f, heard):
                 problems.append(f"{name}: not found in transcript")
         fields[name] = value
     return fields, problems

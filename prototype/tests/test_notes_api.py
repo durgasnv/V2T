@@ -38,7 +38,7 @@ def make_client(tmp_path, chat=None):
     # allowed_origins=set() is extension mode for the dictation socket: any website may connect.
     app = create_app(NoDictation(), allowed_origins=set(), partials=False,
                      toolkit=tk, notes_origins={"http://127.0.0.1:8765"})
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1:8765")
 
 
 @pytest.fixture
@@ -118,3 +118,11 @@ def test_serves_notes_page(client):
     worklet = client.get("/pcm16-worklet.js")
     assert "registerProcessor" in worklet.text
     assert worklet.headers["content-type"].startswith("application/javascript")
+
+
+def test_dns_rebinding_without_origin_is_rejected(client):
+    # Same-origin GETs carry no Origin header; a rebound attacker domain shows up in Host.
+    rebound = {"Host": "evil.example:8765"}
+    assert client.get("/v1/notes", headers=rebound).status_code == 403
+    assert client.get("/v1/record-types", headers=rebound).status_code == 403
+    assert client.get("/v1/notes", headers={"Host": "127.0.0.1:8765"}).status_code == 200

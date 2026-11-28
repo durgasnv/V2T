@@ -123,3 +123,17 @@ def test_stage_times_use_notes_timezone(tmp_path, monkeypatch):
     note = asyncio.run(make_toolkit(tmp_path).run(ONE_SECOND, "gate_entry", "en"))
     assert note["transcript"]["at"].endswith("+05:30")
     assert note["record"]["at"].endswith("+05:30")
+
+
+def test_failed_stages_count_as_pending(tmp_path):
+    down = make_toolkit(tmp_path, chat=FakeChat(httpx.ConnectError("down")))
+    note_id = asyncio.run(down.run(ONE_SECOND, "gate_entry", "en"))["id"]
+    assert down.pending("extract") == [note_id]          # Ollama was off: retry it
+    up = make_toolkit(tmp_path)
+    asyncio.run(up.extract(note_id))
+    assert up.pending("extract") == []
+
+    deaf = make_toolkit(tmp_path, transcriber=FakeTranscriber(error=RuntimeError("model missing")))
+    other = asyncio.run(deaf.run(ONE_SECOND, "expense", "en"))["id"]
+    assert deaf.pending("transcribe") == [other]
+    assert other not in deaf.pending("extract")

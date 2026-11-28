@@ -78,9 +78,10 @@ def test_number_in_words_is_flagged():
 
 def test_phone_pattern():
     base = {"visitor_name": "Ramesh", "flat": "711", "purpose": None}
-    fields, problems = validate({**base, "phone": "98765 43210"}, GATE, "Ramesh flat 711", TS)
+    heard = "Ramesh flat 711, number 98765 43210"
+    fields, problems = validate({**base, "phone": "98765 43210"}, GATE, heard, TS)
     assert fields["phone"] == "9876543210" and problems == []
-    fields, problems = validate({**base, "phone": "12345"}, GATE, "Ramesh flat 711", TS)
+    fields, problems = validate({**base, "phone": "12345"}, GATE, heard, TS)
     assert problems == ["phone: invalid format"]
 
 
@@ -118,3 +119,32 @@ def test_non_json_raises():
     chat = FakeChat("Sure! Here it is")
     with pytest.raises(ValueError, match="did not return JSON"):
         asyncio.run(extract_record("Ramesh flat 711", GATE, "en", TS, chat=chat))
+
+
+@pytest.mark.parametrize("schema", list(SCHEMAS.values()), ids=list(SCHEMAS))
+def test_shipped_examples_pass_their_own_validation(schema):
+    for example in schema["examples"]:
+        _fields, problems = validate(example["fields"], schema, example["transcript"], TS)
+        assert problems == [], (example["language"], problems)
+
+
+@pytest.mark.parametrize("said", ["NaN", "nan", "Infinity", float("inf"), float("nan")])
+def test_non_finite_amount_is_flagged(said):
+    raw = {"amount": said, "purpose": "auto fare", "paid_to": None}
+    fields, problems = validate(raw, EXPENSE, "paid for auto fare", TS)
+    assert problems == ["amount: not a number"]
+    json.dumps(fields, allow_nan=False)          # must stay storable as strict JSON
+
+
+def test_wrong_flat_number_flagged():
+    raw = {"visitor_name": "Mohan", "flat": "305", "purpose": None, "phone": None}
+    _fields, problems = validate(raw, GATE, "Mohan has come for flat 350", TS)
+    assert problems == ["flat: not found in transcript"]
+    raw["flat"] = "B-350"
+    assert validate(raw, GATE, "Mohan has come for flat B 350", TS)[1] == []
+
+
+def test_wrong_phone_number_flagged():
+    raw = {"visitor_name": "Mohan", "flat": "350", "purpose": None, "phone": "9876543211"}
+    _fields, problems = validate(raw, GATE, "Mohan flat 350, number 987-654-3210", TS)
+    assert problems == ["phone: not found in transcript"]
