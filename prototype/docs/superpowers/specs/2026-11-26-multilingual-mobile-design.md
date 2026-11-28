@@ -1,6 +1,6 @@
 # Multilingual mobile dictation (English, Telugu, Hindi): design
 
-Date: 2026-11-26 · Status: draft for approval
+Date: 2026-11-26 · Status: superseded by 2026-11-28-voice-records-toolkit-design.md
 
 ## Why
 The prototype is being turned into a dictation tool for a community where most people
