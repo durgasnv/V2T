@@ -1,0 +1,117 @@
+"""Toolkit orchestration (capture -> transcribe -> extract) and the voicekit CLI, with fakes."""
+import asyncio
+import json
+import sys
+import wave
+from pathlib import Path
+
+import httpx
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from notes import NoteStore  # noqa: E402
+from records import load_schemas  # noqa: E402
+from voicekit import Toolkit, main  # noqa: E402
+
+ONE_SECOND = b"\0\0" * 16000
+GATE_JSON = json.dumps({"visitor_name": "Ramesh", "flat": "711", "purpose": None, "phone": None})
+EXPENSE_JSON = json.dumps({"amount": 400, "purpose": "auto fare", "paid_to": None})
+
+
+class FakeTranscriber:
+    def __init__(self, text="Ramesh has come for flat 711", error=None):
+        self.text, self.error = text, error
+
+    def transcribe_language(self, pcm, language):
+        if self.error:
+            raise self.error
+        return self.text, "fake-asr"
+
+
+class FakeChat:
+    def __init__(self, content=GATE_JSON):
+        self.content = content
+
+    async def __call__(self, messages, fmt=None, num_predict=256):
+        if isinstance(self.content, Exception):
+            raise self.content
+        content = self.content
+        if "amount" in fmt["properties"]:
+            content = EXPENSE_JSON
+        return content, "fake-llm"
+
+
+def make_toolkit(tmp_path, transcriber=None, chat=None):
+    return Toolkit(NoteStore(tmp_path / "notes"), transcriber or FakeTranscriber(),
+                   load_schemas(), chat=chat or FakeChat())
+
+
+def test_run_writes_all_stages(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "en"))
+    assert note["transcript"]["text"] == "Ramesh has come for flat 711"
+    assert note["transcript"]["model"] == "fake-asr"
+    assert note["record"]["fields"]["flat"] == "711"
+    assert note["record"]["status"] == "complete"
+    assert tk.store.load(note["id"]) == note
+
+
+def test_capture_rejects_unknown_type_and_language(tmp_path):
+    tk = make_toolkit(tmp_path)
+    with pytest.raises(ValueError):
+        tk.capture(ONE_SECOND, "stock", "en")
+    with pytest.raises(ValueError):
+        tk.capture(ONE_SECOND, "gate_entry", "ta")
+
+
+def test_extract_failure_is_stored(tmp_path):
+    tk = make_toolkit(tmp_path, chat=FakeChat(httpx.ConnectError("down")))
+    note = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "en"))
+    assert note["record"] == {"error": "ConnectError: down"}
+    assert note["transcript"]["text"]
+
+
+def test_transcribe_failure_is_stored(tmp_path):
+    tk = make_toolkit(tmp_path, transcriber=FakeTranscriber(error=ValueError("unsupported language: hi")))
+    note = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "hi"))
+    assert "unsupported language: hi" in note["transcript"]["error"]
+    assert note["record"] == {"error": "no transcript"}
+
+
+def test_reextract_with_other_type(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "en"))
+    again = asyncio.run(tk.extract(note["id"], "expense"))
+    assert again["id"] == note["id"]
+    assert again["record_type"] == "expense"
+    assert set(again["record"]["fields"]) == {"amount", "purpose", "paid_to", "paid_at"}
+
+
+def test_pending(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note_id = tk.capture(ONE_SECOND, "gate_entry", "en")["id"]
+    assert tk.pending("transcribe") == [note_id]
+    asyncio.run(tk.transcribe(note_id))
+    assert tk.pending("transcribe") == []
+    assert tk.pending("extract") == [note_id]
+
+
+def test_cli_capture_list_show(tmp_path, capsys):
+    tk = make_toolkit(tmp_path, transcriber=FakeTranscriber("paid 400 for auto fare"))
+    wav = tmp_path / "in.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+        w.writeframes(ONE_SECOND)
+    assert main(["capture", str(wav), "--type", "expense", "--lang", "en",
+                 "--at", "2026-11-28T10:00:00+05:30"], toolkit=tk) == 0
+    assert capsys.readouterr().out.strip() == "2026-11-28/100000-expense-en"
+    assert main(["transcribe", "--all-pending"], toolkit=tk) == 0
+    assert main(["extract", "--all-pending"], toolkit=tk) == 0
+    capsys.readouterr()
+    assert main(["list"], toolkit=tk) == 0
+    out = capsys.readouterr().out
+    assert "2026-11-28/100000-expense-en" in out and "complete" in out
+    assert main(["show", "2026-11-28/100000-expense-en"], toolkit=tk) == 0
+    assert json.loads(capsys.readouterr().out)["record"]["fields"]["amount"] == 400
+    assert main(["show", "bad"], toolkit=tk) == 2
+    assert main(["capture", str(wav), "--type", "stock", "--lang", "en"], toolkit=tk) == 2
