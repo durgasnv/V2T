@@ -157,7 +157,7 @@ def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
 
 def main():
     import uvicorn
-    from pipeline import Pipeline, ollama_preload
+    from pipeline import Pipeline, ollama_chat, ollama_preload
 
     port = int(os.getenv("PORT", "8765"))
     # By default, only the demo page may connect. Set ALLOWED_ORIGINS="*" to allow any
@@ -186,6 +186,11 @@ def main():
             print(f"Voice notes in '{language}' won't work: {problem}", flush=True)
         try:
             print("LLM ready:", asyncio.run(ollama_preload()), flush=True)
+            # Read each record type's fixed prompt start once; Ollama then reuses that work.
+            from records import build_extraction_messages, ollama_format
+            for schema in toolkit.schemas.values():
+                asyncio.run(ollama_chat(build_extraction_messages("", schema, "en"),
+                                        fmt=ollama_format(schema), num_predict=1))
         except Exception as e:
             print(f"LLM not loaded yet ({type(e).__name__}); is Ollama running?", flush=True)
 

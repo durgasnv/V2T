@@ -1,38 +1,115 @@
 {
   "name": "gate_entry",
   "version": 2,
-  "title": {"en": "Gate entry", "hi": "गेट एंट्री"},
+  "title": {
+    "en": "Gate entry",
+    "hi": "गेट एंट्री"
+  },
   "hints": {
     "en": "Gate entry. Visitor name, meeting, flat number, purpose of visit, phone number.",
     "hi": "गेट एंट्री। फ्लैट नंबर 402, फोन नंबर 9876543210।"
   },
   "fields": [
-    {"name": "visitor_name", "type": "string", "required": true, "source": "spoken",
-     "description": "Name of the person who came to the gate, exactly as said. If they speak about themselves (\"my name is X\"), it is X."},
-    {"name": "meeting", "type": "string", "required": false, "source": "spoken",
-     "description": "Name of the resident the visitor came to meet, only if said."},
-    {"name": "flat", "type": "string", "required": true, "source": "spoken",
-     "description": "Flat or house number they are visiting, in digits (for example 711 or B-204)."},
-    {"name": "purpose", "type": "string", "required": false, "source": "spoken",
-     "description": "Why they came (delivery, guest, maid, repair...), only if said."},
-    {"name": "phone", "type": "string", "required": false, "source": "spoken",
-     "pattern": "^[6-9]\\d{9}$", "digits_only": true,
-     "description": "The visitor's 10-digit mobile number, in digits, only if said."},
-    {"name": "time_in", "type": "string", "required": false, "source": "capture_time",
-     "description": "When the visitor arrived (taken from the recording time)."}
+    {
+      "name": "visitor_name",
+      "type": "string",
+      "required": true,
+      "source": "spoken",
+      "description": "Name of the person who came to the gate, exactly as said. If they speak about themselves (\"my name is X\"), it is X."
+    },
+    {
+      "name": "meeting",
+      "type": "string",
+      "required": false,
+      "source": "spoken",
+      "description": "Name of the resident the visitor came to meet, only if said."
+    },
+    {
+      "name": "flat",
+      "type": "string",
+      "required": true,
+      "source": "spoken",
+      "description": "Flat or house number they are visiting, in digits (for example 711 or B-204)."
+    },
+    {
+      "name": "purpose",
+      "type": "string",
+      "required": false,
+      "source": "spoken",
+      "description": "Why they came (delivery, guest, maid, repair...), only if said."
+    },
+    {
+      "name": "phone",
+      "type": "string",
+      "required": false,
+      "source": "spoken",
+      "pattern": "^[6-9]\\d{9}$",
+      "digits_only": true,
+      "description": "The visitor's 10-digit mobile number, in digits, only if said."
+    },
+    {
+      "name": "time_in",
+      "type": "string",
+      "required": false,
+      "source": "capture_time",
+      "description": "When the visitor arrived (taken from the recording time)."
+    }
   ],
   "examples": [
-    {"language": "en",
-     "transcript": "Mohan has come for flat 305 to deliver groceries",
-     "fields": {"visitor_name": "Mohan", "meeting": null, "flat": "305", "purpose": "deliver groceries", "phone": null}},
-    {"language": "en",
-     "transcript": "My name is Priya, I am here to meet Anil in flat 402 for a birthday party, my number is 9876543210",
-     "fields": {"visitor_name": "Priya", "meeting": "Anil", "flat": "402", "purpose": "birthday party", "phone": "9876543210"}},
-    {"language": "hi",
-     "transcript": "रमेश फ्लैट सात सौ ग्यारह के लिए आए हैं",
-     "fields": {"visitor_name": "रमेश", "meeting": null, "flat": "711", "purpose": null, "phone": null}},
-    {"language": "hi",
-     "transcript": "मेरा नाम प्रिया है, मैं फ्लैट 402 में अनिल से मिलने आई हूं, बर्थडे पार्टी के लिए",
-     "fields": {"visitor_name": "प्रिया", "meeting": "अनिल", "flat": "402", "purpose": "बर्थडे पार्टी", "phone": null}}
+    {
+      "language": "en",
+      "transcript": "Mohan has come for flat 305 to deliver groceries",
+      "fields": {
+        "visitor_name": "Mohan",
+        "meeting": null,
+        "flat": "305",
+        "purpose": "deliver groceries",
+        "phone": null
+      }
+    },
+    {
+      "language": "en",
+      "transcript": "My name is Priya, I am here to meet Anil in flat 402 for a birthday party, my number is 9876543210",
+      "fields": {
+        "visitor_name": "Priya",
+        "meeting": "Anil",
+        "flat": "402",
+        "purpose": "birthday party",
+        "phone": "9876543210"
+      }
+    },
+    {
+      "language": "hi",
+      "transcript": "रमेश फ्लैट सात सौ ग्यारह के लिए आए हैं",
+      "fields": {
+        "visitor_name": "रमेश",
+        "meeting": null,
+        "flat": "711",
+        "purpose": null,
+        "phone": null
+      }
+    },
+    {
+      "language": "hi",
+      "transcript": "मेरा नाम प्रिया है, मैं फ्लैट 402 में अनिल से मिलने आई हूं, बर्थडे पार्टी के लिए",
+      "fields": {
+        "visitor_name": "प्रिया",
+        "meeting": "अनिल",
+        "flat": "402",
+        "purpose": "बर्थडे पार्टी",
+        "phone": null
+      }
+    },
+    {
+      "language": "hi",
+      "transcript": "हाय मेरा नाम कविता है और मैं फ्लैट नंबर 608 में जा रही हूं क्योंकि मेरी फ्रेंड है उधर उसका नाम है अनीता और कारण है कि हम दोनों एक स्टडी सेशन कर रहे हैं और मेरा फोन नंबर है 9123456780",
+      "fields": {
+        "visitor_name": "कविता",
+        "meeting": "अनीता",
+        "flat": "608",
+        "purpose": "स्टडी सेशन",
+        "phone": "9123456780"
+      }
+    }
   ]
 }

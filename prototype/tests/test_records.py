@@ -179,3 +179,25 @@ def test_phone_with_no_digits_counts_as_not_said():
     raw = {"visitor_name": "Mohan", "meeting": None, "flat": "350", "purpose": None, "phone": "हाई"}
     fields, problems = validate(raw, GATE, "Mohan flat 350 हाई", TS)
     assert fields["phone"] is None and problems == []
+
+
+def test_numbers_from_english_pass_reach_prompt_and_validation():
+    said = "मेरा नाम आशा है, फ्लैट नंबर 403 और मेरा फोन नंबर है"
+    messages = build_extraction_messages(said, GATE, "hi", numbers=["403", "9123456780"])
+    assert "9123456780" in messages[-1]["content"]
+    raw = {"visitor_name": "आशा", "meeting": None, "flat": "403", "purpose": None,
+           "phone": "9123456780"}
+    assert validate(raw, GATE, said, TS)[1] == ["phone: not found in transcript"]
+    assert validate(raw, GATE, said, TS, numbers=["403", "9123456780"])[1] == []
+    chat = FakeChat(json.dumps(raw, ensure_ascii=False))
+    record = asyncio.run(extract_record(said, GATE, "hi", TS, chat=chat, numbers=["9123456780"]))
+    assert record["status"] == "complete"
+    assert "9123456780" in chat.calls[0]["messages"][-1]["content"]
+
+
+def test_prompt_start_is_the_same_for_every_language():
+    """Ollama reuses work for a prompt start it has seen: keep it identical across languages."""
+    en = build_extraction_messages("Ramesh flat 711", GATE, "en")
+    hi = build_extraction_messages("रमेश फ्लैट 711", GATE, "hi", numbers=["711"])
+    assert en[:-1] == hi[:-1]
+    assert len(en) == 2 + 2 * len(GATE["examples"])

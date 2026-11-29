@@ -79,21 +79,25 @@ def _title(schema: dict) -> str:
     return title.get("en") or schema["name"] if isinstance(title, dict) else str(title)
 
 
-def build_extraction_messages(transcript: str, schema: dict, language: str) -> list[dict]:
+def build_extraction_messages(transcript: str, schema: dict, language: str,
+                              numbers: list[str] | None = None) -> list[dict]:
     fields = "\n".join(
         f"- {f['name']} ({f['type']}, {'required' if f.get('required') else 'optional'}): "
         f"{f['description']}" for f in _spoken(schema))
     messages = [{"role": "system",
                  "content": EXTRACTION_RULES.format(title=_title(schema), fields=fields)}]
-    examples = schema.get("examples", [])
-    chosen = [e for e in examples if e.get("language") == language] \
-        or [e for e in examples if e.get("language") == "en"]
-    for example in chosen:
+    # Every example, whatever the note's language: the prompt then starts the same way for all
+    # notes of this type, and Ollama reuses its work on that start (saves 5-20 s on this CPU).
+    for example in schema.get("examples", []):
         messages += [
             {"role": "user", "content": f"Transcript: «{example['transcript']}»"},
             {"role": "assistant", "content": json.dumps(example["fields"], ensure_ascii=False)},
         ]
-    messages.append({"role": "user", "content": f"Transcript: «{transcript}»"})
+    content = f"Transcript: «{transcript}»"
+    if numbers:
+        content += ("\nNumbers an English speech model heard in the same audio (use them when the "
+                    "transcript misses a number that was said in English): " + ", ".join(numbers))
+    messages.append({"role": "user", "content": content})
     return messages
 
 
@@ -142,9 +146,10 @@ def _not_heard(value: str, field: dict, heard: str) -> bool:
     return bool(digits and heard_digits and digits not in heard_digits)
 
 
-def validate(raw: dict, schema: dict, transcript: str, captured_at: str) -> tuple[dict, list[str]]:
+def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
+             numbers=()) -> tuple[dict, list[str]]:
     fields, problems = {}, []
-    heard = _normalise(transcript)
+    heard = _normalise(" ".join([transcript, *numbers]))
     for f in schema["fields"]:
         name = f["name"]
         if f.get("source", "spoken") == "capture_time":
@@ -185,12 +190,12 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str) -> tupl
 
 
 async def extract_record(transcript: str, schema: dict, language: str, captured_at: str,
-                         chat=ollama_chat) -> dict:
+                         chat=ollama_chat, numbers: list[str] | None = None) -> dict:
     t0 = time.monotonic()
     model = None
     raw: dict = {}
     if transcript.strip():
-        content, model = await chat(build_extraction_messages(transcript, schema, language),
+        content, model = await chat(build_extraction_messages(transcript, schema, language, numbers),
                                     fmt=ollama_format(schema))
         try:
             raw = json.loads(content)
@@ -198,7 +203,7 @@ async def extract_record(transcript: str, schema: dict, language: str, captured_
             raw = None
         if not isinstance(raw, dict):
             raise ValueError("model did not return JSON")
-    fields, problems = validate(raw, schema, transcript, captured_at)
+    fields, problems = validate(raw, schema, transcript, captured_at, numbers or ())
     return {
         "fields": fields,
         "status": "needs_review" if problems else "complete",

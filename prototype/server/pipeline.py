@@ -188,6 +188,26 @@ async def ollama_preload() -> str:
     raise RuntimeError("no LLM model available")
 
 
+def digit_groups(text: str) -> list[str]:
+    """Numbers of 2+ digits in a transcript, joined the way people say them:
+    "912-345-6780" / "912 345 6780" / "1, 2, 3, 4, 5" / "2,500" -> one number each."""
+    text = re.sub(r"\b\d(?:[,\s\-]+\d\b){3,}", lambda m: re.sub(r"\D", "", m.group()), text)
+    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
+    text = re.sub(r"(?<=\d)[ \-](?=\d)", "", text)
+    groups = re.findall(r"\d+", text)
+    found = [n for n in groups if len(n) >= 2]
+    # A phone number said in parts ("12345, 67890"): offer the joined 10 digits as well.
+    for i in range(len(groups)):
+        joined = ""
+        for part in groups[i:]:
+            joined += part
+            if len(joined) >= 10:
+                if len(joined) == 10 and joined != part:
+                    found.append(joined)
+                break
+    return list(dict.fromkeys(found))
+
+
 def _load_whisper(name: str):
     # A name with a slash is a local model folder; anything else is downloaded by faster-whisper.
     if ("/" in name or "\\" in name) and not Path(name).is_dir():
@@ -263,6 +283,29 @@ class Pipeline:
             # Whisper sometimes emits half a multi-byte character as U+FFFD; drop those.
             text = " ".join(s.text.replace("\ufffd", "").strip() for s in segments).strip()
             return text, name
+
+    def transcribe_numbers(self, pcm: bytes) -> tuple[list[str], str]:
+        """Numbers said in English inside another language ("फोन नंबर है nine six seven...").
+
+        The Hindi model stops writing when it meets them, so the English model listens too.
+        Only its numbers are kept: on Hindi audio its words are often invented.
+        No retries and no repeated phrases: both made it loop ("201, 201, 201...") and slow.
+        """
+        name = ASR_MODELS["en"]
+        model = self._model(name)
+        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        with self._run_lock:
+            segments, _info = model.transcribe(
+                audio,
+                language="en",
+                beam_size=ASR_BEAM,
+                vad_filter=True,
+                condition_on_previous_text=False,
+                temperature=0.0,
+                no_repeat_ngram_size=3,
+            )
+            text = " ".join(s.text for s in segments)
+        return digit_groups(text), name
 
     async def cleanup(self, raw: str, ctx: dict) -> str:
         """Raw transcript -> polished text via local Ollama. Raises on failure."""

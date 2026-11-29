@@ -22,12 +22,18 @@ class FakeTranscriber:
     def __init__(self, text="Ramesh has come for flat 711", error=None):
         self.text, self.error = text, error
         self.prompts = []
+        self.numbers_error = None
 
     def transcribe_language(self, pcm, language, prompt=None):
         self.prompts.append(prompt)
         if self.error:
             raise self.error
         return self.text, "fake-asr"
+
+    def transcribe_numbers(self, pcm):
+        if self.numbers_error:
+            raise self.numbers_error
+        return ["711", "9876543210"], "fake-en"
 
 
 class FakeChat:
@@ -147,3 +153,21 @@ def test_transcribe_uses_record_type_hint(tmp_path):
     hint = tk.schemas["gate_entry"]["hints"]["hi"]
     assert tk.transcriber.prompts == [hint]
     assert note["transcript"]["prompt"] == hint
+
+
+def test_hindi_notes_get_an_english_numbers_pass(tmp_path):
+    tk = make_toolkit(tmp_path)
+    hi = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "hi"))
+    assert hi["transcript"]["numbers"] == ["711", "9876543210"]
+    assert hi["transcript"]["numbers_model"] == "fake-en"
+    en = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "en"))
+    assert "numbers" not in en["transcript"]
+
+
+def test_numbers_pass_failure_keeps_the_transcript(tmp_path):
+    tk = make_toolkit(tmp_path)
+    tk.transcriber.numbers_error = RuntimeError("boom")
+    note = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "hi"))
+    assert note["transcript"]["text"] == "Ramesh has come for flat 711"
+    assert note["transcript"]["numbers_error"] == "RuntimeError: boom"
+    assert note["record"]["status"] == "complete"

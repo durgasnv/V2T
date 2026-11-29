@@ -171,3 +171,44 @@ def test_ollama_preload_sends_empty_chat_with_keep_alive(monkeypatch):
     assert asyncio.run(pipeline_module.ollama_preload()) == pipeline_module.LLM_MODEL
     assert requests == [{"model": pipeline_module.LLM_MODEL, "messages": [],
                          "keep_alive": pipeline_module.LLM_KEEP_ALIVE}]
+
+
+def test_numbers_pass_uses_english_model_and_returns_digit_groups(monkeypatch):
+    class Numbers(FakeModel):
+        def transcribe(self, audio, **kwargs):
+            self.calls.append(kwargs)
+            return [Seg("Hi, I am flat number 403."), Seg("Phone 912-345-6780, flat 403, 7")], None
+
+    loaded = {}
+
+    def load(name):
+        loaded[name] = Numbers(name)
+        return loaded[name]
+
+    pipe = Pipeline("small.en", loader=load)
+    numbers, model = pipe.transcribe_numbers(PCM)
+    assert (numbers, model) == (["403", "9123456780"], "small.en")
+    call = loaded["small.en"].calls[0]
+    assert call["language"] == "en"
+    assert call["temperature"] == 0.0                 # no retries: they made it slow
+    assert call["no_repeat_ngram_size"] == 3          # stops "201, 201, 201..." loops
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("my phone number is 912-345-6780.", ["9123456780"]),
+    ("number 912 345 6780", ["9123456780"]),
+    ("1,2,3,4,5,6,7,8,9,0", ["1234567890"]),
+    ("1, 2, 3, 4, 5, 6, 7, 8, 9, 0", ["1234567890"]),
+    ("flat 201, 1234567890", ["201", "1234567890"]),
+    ("paid 2,500 rupees", ["2500"]),
+    ("flat 201 and 201 again, 7 people", ["201"]),
+])
+def test_digit_groups(text, expected):
+    assert pipeline_module.digit_groups(text) == expected
+
+
+def test_digit_groups_offers_phone_said_in_parts():
+    assert pipeline_module.digit_groups("flat 201, number 12345, 67890") == \
+        ["201", "12345", "67890", "1234567890"]
+    assert pipeline_module.digit_groups("98, 76, 54, 32, 10") == \
+        ["98", "76", "54", "32", "10", "9876543210"]

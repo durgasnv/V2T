@@ -22,6 +22,11 @@ from records import extract_record, load_schemas, transcription_hint
 NOTES_DIR = Path(os.getenv("NOTES_DIR", Path(__file__).resolve().parent.parent / "notes"))
 
 
+# Languages whose notes also get an English pass for numbers said in English (see
+# Pipeline.transcribe_numbers). Indian speakers often say phone numbers in English.
+NUMBERS_PASS = ("hi",)
+
+
 def _error(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"
 
@@ -51,8 +56,15 @@ class Toolkit:
             hint = transcription_hint(schema, note["language"]) if schema else None
             text, model = await asyncio.to_thread(
                 self.transcriber.transcribe_language, pcm, note["language"], hint)
-            result = {"text": text, "model": model, "prompt": hint,
-                      "ms": int((time.monotonic() - t0) * 1000), "at": now_iso()}
+            result = {"text": text, "model": model, "prompt": hint}
+            if note["language"] in NUMBERS_PASS:
+                try:
+                    numbers, numbers_model = await asyncio.to_thread(
+                        self.transcriber.transcribe_numbers, pcm)
+                    result.update(numbers=numbers, numbers_model=numbers_model)
+                except Exception as e:
+                    result["numbers_error"] = _error(e)
+            result.update(ms=int((time.monotonic() - t0) * 1000), at=now_iso())
         except Exception as e:
             result = {"error": _error(e)}
         return self.store.update(note_id, "transcript", result)
@@ -67,7 +79,8 @@ class Toolkit:
             return self.store.update(note_id, "record", {"error": "no transcript"})
         try:
             record = await extract_record(transcript["text"], self.schemas[note["record_type"]],
-                                          note["language"], note["captured_at"], chat=self.chat)
+                                          note["language"], note["captured_at"], chat=self.chat,
+                                          numbers=transcript.get("numbers"))
         except Exception as e:
             record = {"error": _error(e)}
         return self.store.update(note_id, "record", record)

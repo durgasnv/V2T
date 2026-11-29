@@ -33,6 +33,7 @@
   #status { color: var(--muted); font-size: 14px; min-height: 1.5em; }
   #status.err { color: var(--rec); }
   .transcript { white-space: pre-wrap; word-break: break-word; margin: 0 0 12px; }
+  .numbers { color: var(--muted); font-size: 14px; margin: -6px 0 12px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: top; word-break: break-word; }
   td:first-child { color: var(--muted); width: 38%; }
@@ -68,6 +69,7 @@
     <h2 id="h-result">Last note</h2>
     <div class="card">
       <p class="transcript" id="transcript"></p>
+      <p class="numbers" id="numbers" hidden></p>
       <div id="record"></div>
     </div>
   </div>
@@ -80,11 +82,11 @@
 const $ = (id) => document.getElementById(id);
 const T = {
   en: { hold: "Click or hold to record", release: "Recording… release or click to stop", clickStop: "Recording… click to stop", saving: "Transcribing and filling the record…",
-        today: "Today", last: "Last note", none: "No notes yet today.", noSpeech: "(no speech heard)",
+        today: "Today", last: "Last note", none: "No notes yet today.", noSpeech: "(no speech heard)", numbersHeard: "Numbers heard in English:",
         complete: "complete", needs_review: "needs review", error: "error", mic: "Microphone not available: ",
         sub: "Record a short voice note. It is saved, written out as text, then turned into a record. Everything stays on this computer." },
   hi: { hold: "रिकॉर्ड करने के लिए क्लिक करें या दबाए रखें", release: "रिकॉर्ड हो रहा है… रोकने के लिए छोड़ें या क्लिक करें", clickStop: "रिकॉर्ड हो रहा है… रोकने के लिए क्लिक करें", saving: "लिखा जा रहा है…",
-        today: "आज", last: "पिछला नोट", none: "आज कोई नोट नहीं।", noSpeech: "(कोई आवाज़ नहीं सुनी)",
+        today: "आज", last: "पिछला नोट", none: "आज कोई नोट नहीं।", noSpeech: "(कोई आवाज़ नहीं सुनी)", numbersHeard: "अंग्रेज़ी में सुने गए नंबर:",
         complete: "पूरा", needs_review: "जाँच ज़रूरी", error: "गड़बड़ी", mic: "माइक्रोफ़ोन उपलब्ध नहीं: ",
         sub: "छोटा वॉइस नोट रिकॉर्ड करें। वह सेव होगा, लिखा जाएगा, और रिकॉर्ड बनेगा। सब कुछ इसी कंप्यूटर पर रहता है।" },
 };
@@ -222,6 +224,9 @@ function showNote(note) {
   $("result").hidden = false;
   const tr = note.transcript || {};
   $("transcript").textContent = tr.error ? "⚠ " + tr.error : (tr.text || t("noSpeech"));
+  const nums = tr.numbers || [];
+  $("numbers").hidden = !nums.length;
+  $("numbers").textContent = nums.length ? t("numbersHeard") + " " + nums.join(", ") : "";
   const box = $("record"); box.innerHTML = "";
   const rec = note.record || {};
   if (rec.error) {
