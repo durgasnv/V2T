@@ -169,7 +169,8 @@ lose a digit, which the record step flags as `needs_review`. `ASR_MODEL_HI=small
 
 **Speed on this laptop (CPU):** speech-to-text 2–4 s for a 4–10 s English note, ~7 s for a 24 s
 Hindi note (`ASR_BEAM=1` is ~40% faster, slightly less careful); record 2–4 s with
-`qwen2.5:3b` once warm (the first record after a start takes ~20 s while the model loads).
+`qwen2.5:3b`. The server loads every model in the background as it starts and asks Ollama to keep
+the LLM in memory for `LLM_KEEP_ALIVE` (default `2h`), so the first note isn't slow either.
 
 **Tests:** `.venv/bin/python tests/smoke_notes.py` (server running) checks real English clips;
 `node tests/notes_e2e.mjs <chrome>` drives the `/notes` page with a fake microphone.

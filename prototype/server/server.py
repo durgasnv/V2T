@@ -15,6 +15,7 @@ Run:  python server/server.py        then open http://localhost:8765
 import asyncio
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -156,7 +157,7 @@ def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
 
 def main():
     import uvicorn
-    from pipeline import Pipeline
+    from pipeline import Pipeline, ollama_preload
 
     port = int(os.getenv("PORT", "8765"))
     # By default, only the demo page may connect. Set ALLOWED_ORIGINS="*" to allow any
@@ -176,6 +177,19 @@ def main():
     from records import load_schemas
     from voicekit import NOTES_DIR, Toolkit
     toolkit = Toolkit(NoteStore(NOTES_DIR), pipeline, load_schemas())
+
+    def warm_up():
+        # Load the other languages' models and the LLM in the background, so the first note
+        # after a start isn't slow. The server answers meanwhile.
+        from notes import LANGUAGES
+        for language, problem in pipeline.warm_up(LANGUAGES).items():
+            print(f"Voice notes in '{language}' won't work: {problem}", flush=True)
+        try:
+            print("LLM ready:", asyncio.run(ollama_preload()), flush=True)
+        except Exception as e:
+            print(f"LLM not loaded yet ({type(e).__name__}); is Ollama running?", flush=True)
+
+    threading.Thread(target=warm_up, daemon=True).start()
     print(f"Ready → open http://localhost:{port}")
     print("Allowed origins:", "ANY (extension mode)" if not allowed else ", ".join(sorted(allowed)))
     # 127.0.0.1 only: other computers on your network cannot reach this server.

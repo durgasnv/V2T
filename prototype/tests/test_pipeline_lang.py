@@ -130,3 +130,44 @@ def test_hindi_defaults_to_local_hindi_trained_model():
 def test_missing_local_model_says_how_to_get_it(tmp_path):
     with pytest.raises(FileNotFoundError, match="fetch-models"):
         pipeline_module._load_whisper(str(tmp_path / "models" / "whisper-hindi-small-ct2"))
+
+
+def test_warm_up_loads_every_language_model_and_reports_failures(monkeypatch):
+    monkeypatch.setitem(pipeline_module.ASR_MODELS, "hi", "missing-hi")
+    loader = FakeLoader()
+
+    def load(name):
+        if name == "missing-hi":
+            raise FileNotFoundError("run tools/fetch-models.sh")
+        return loader(name)
+
+    pipe = Pipeline("small.en", loader=load)
+    problems = pipe.warm_up(["en", "hi"])
+    assert loader.loaded == ["small.en"]                      # en already loaded, not twice
+    assert list(problems) == ["hi"] and "fetch-models" in problems["hi"]
+
+
+def test_ollama_preload_sends_empty_chat_with_keep_alive(monkeypatch):
+    requests = []
+
+    class FakeResponse:
+        status_code = 200
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            pass
+
+        async def post(self, _url, json):
+            requests.append(json)
+            return FakeResponse()
+
+    monkeypatch.setattr(pipeline_module.httpx, "AsyncClient", FakeAsyncClient)
+    assert asyncio.run(pipeline_module.ollama_preload()) == pipeline_module.LLM_MODEL
+    assert requests == [{"model": pipeline_module.LLM_MODEL, "messages": [],
+                         "keep_alive": pipeline_module.LLM_KEEP_ALIVE}]

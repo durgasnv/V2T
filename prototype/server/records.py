@@ -169,6 +169,11 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str) -> tupl
             value = str(value)
             if f.get("digits_only"):
                 value = re.sub(r"\D", "", value.translate(DEVANAGARI_DIGITS))
+                if not value:                        # e.g. the model copied a word, no digits
+                    fields[name] = None
+                    if f.get("required"):
+                        problems.append(f"{name}: not said")
+                    continue
             if f.get("pattern") and not re.fullmatch(f["pattern"], value):
                 fields[name] = value
                 problems.append(f"{name}: invalid format")

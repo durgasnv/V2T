@@ -22,6 +22,8 @@ LLM_URL = os.getenv("LLM_URL", "http://127.0.0.1:11434/api/chat")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:3b")
 LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "qwen2.5:1.5b")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
+# How long Ollama keeps the model in memory after the last use. Loading it again takes ~20 s.
+LLM_KEEP_ALIVE = os.getenv("LLM_KEEP_ALIVE", "2h")
 # Voice notes: one Whisper model per language, loaded the first time it is used.
 # Hindi uses a Hindi-trained Whisper small (vasista22/whisper-hindi-small), converted once by
 # tools/fetch-models.sh. It is far more accurate on Hindi than the general `small` model.
@@ -156,7 +158,7 @@ async def ollama_chat(messages: list[dict], fmt: dict | None = None,
             body = {
                 "model": model,
                 "stream": False,
-                "keep_alive": "30m",
+                "keep_alive": LLM_KEEP_ALIVE,
                 "options": {"temperature": 0, "num_predict": num_predict},
                 "messages": messages,
             }
@@ -171,6 +173,19 @@ async def ollama_chat(messages: list[dict], fmt: dict | None = None,
             r = await ask(model)
         r.raise_for_status()
         return r.json()["message"]["content"], model
+
+
+async def ollama_preload() -> str:
+    """Load the LLM into memory now, so the first record doesn't wait ~20 s. Returns the model."""
+    async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+        for model in dict.fromkeys([LLM_MODEL, LLM_FALLBACK_MODEL]):
+            if not model:
+                continue
+            r = await client.post(LLM_URL, json={"model": model, "messages": [],
+                                                 "keep_alive": LLM_KEEP_ALIVE})
+            if r.status_code != 404:
+                return model
+    raise RuntimeError("no LLM model available")
 
 
 def _load_whisper(name: str):
@@ -196,6 +211,16 @@ class Pipeline:
             if name not in self._models:
                 self._models[name] = self._loader(name)
             return self._models[name]
+
+    def warm_up(self, languages) -> dict[str, str]:
+        """Load each language's Whisper model now. Returns {language: problem} for failures."""
+        problems = {}
+        for language in languages:
+            try:
+                self._model(ASR_MODELS[language])
+            except Exception as e:
+                problems[language] = f"{type(e).__name__}: {e}"
+        return problems
 
     def transcribe(self, pcm: bytes, language: str | None, prompt: str, hotwords=None) -> str:
         """PCM16 mono 16 kHz bytes -> text."""

@@ -173,3 +173,9 @@ def test_visitor_speaking_about_themselves():
     assert problems == [] and fields["meeting"] == "मीरा"
     raw["meeting"] = "सुनीता"
     assert validate(raw, GATE, said, TS)[1] == ["meeting: not found in transcript"]
+
+
+def test_phone_with_no_digits_counts_as_not_said():
+    raw = {"visitor_name": "Mohan", "meeting": None, "flat": "350", "purpose": None, "phone": "हाई"}
+    fields, problems = validate(raw, GATE, "Mohan flat 350 हाई", TS)
+    assert fields["phone"] is None and problems == []
