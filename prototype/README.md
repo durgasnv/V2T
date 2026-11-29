@@ -173,7 +173,7 @@ often invented on Hindi audio). The AI sees them next to the transcript, the che
 and the page shows them under the transcript. Adds ~4–5 s.
 
 **Speed on this laptop (CPU):** speech-to-text 2–4 s for a 4–10 s English note, ~10–15 s for a 25 s
-Hindi note (Hindi model + numbers pass) (`ASR_BEAM=1` is ~40% faster, slightly less careful); record 2–4 s with
+Hindi note (Hindi model + numbers pass) (`ASR_BEAM=1` is ~40% faster, slightly less careful); record ~5 s (English) to ~10 s (long Hindi note) with
 `qwen2.5:3b`. The server loads every model in the background as it starts and asks Ollama to keep
 the LLM in memory for `LLM_KEEP_ALIVE` (default `2h`), so the first note isn't slow either.
 
