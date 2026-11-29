@@ -6,6 +6,7 @@ Here both run on this computer.
 import os
 import re
 import threading
+from pathlib import Path
 from typing import Any, Callable
 
 import httpx
@@ -22,9 +23,13 @@ LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:3b")
 LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "qwen2.5:1.5b")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 # Voice notes: one Whisper model per language, loaded the first time it is used.
+# Hindi uses a Hindi-trained Whisper small (vasista22/whisper-hindi-small), converted once by
+# tools/fetch-models.sh. It is far more accurate on Hindi than the general `small` model.
+MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+DEFAULT_HI_MODEL = str(MODELS_DIR / "whisper-hindi-small-ct2")
 ASR_MODELS = {
     "en": os.getenv("ASR_MODEL_EN", ASR_MODEL),
-    "hi": os.getenv("ASR_MODEL_HI", "small"),
+    "hi": os.getenv("ASR_MODEL_HI", DEFAULT_HI_MODEL),
 }
 
 CLEANUP_RULES = (
@@ -169,6 +174,10 @@ async def ollama_chat(messages: list[dict], fmt: dict | None = None,
 
 
 def _load_whisper(name: str):
+    # A name with a slash is a local model folder; anything else is downloaded by faster-whisper.
+    if ("/" in name or "\\" in name) and not Path(name).is_dir():
+        raise FileNotFoundError(f"Whisper model folder not found: {name}. "
+                                "Run tools/fetch-models.sh once to download and convert it.")
     from faster_whisper import WhisperModel
     return WhisperModel(name, device=ASR_DEVICE, compute_type=ASR_COMPUTE_TYPE)
 
@@ -204,8 +213,14 @@ class Pipeline:
             )
             return " ".join(s.text.strip() for s in segments).strip()
 
-    def transcribe_language(self, pcm: bytes, language: str) -> tuple[str, str]:
-        """Voice notes: PCM16 bytes in a known language -> (raw text, model name). Never auto-detects."""
+    def transcribe_language(self, pcm: bytes, language: str,
+                            prompt: str | None = None) -> tuple[str, str]:
+        """Voice notes: PCM16 bytes in a known language -> (raw text, model name). Never auto-detects.
+
+        `prompt` is a short hint of what the note is about ("Gate entry: visitor name, flat
+        number..."). Whisper treats it as text that came just before, so it favours those words.
+        Timestamps stay on: the Hindi-trained model cuts sentences short without them.
+        """
         if language not in ASR_MODELS:
             raise ValueError(f"unsupported language: {language}")
         name = ASR_MODELS[language]
@@ -217,6 +232,7 @@ class Pipeline:
                 language=language,
                 beam_size=ASR_BEAM,
                 vad_filter=True,
+                initial_prompt=prompt or None,
                 condition_on_previous_text=False,
             )
             # Whisper sometimes emits half a multi-byte character as U+FFFD; drop those.

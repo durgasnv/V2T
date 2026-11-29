@@ -1,0 +1,15 @@
+# Read each line as its own note on http://localhost:8765/notes (language: English), in order,
+# with the record type shown before the "|". Speak normally, the way you would at the gate.
+# Then: .venv/bin/python tools/asr_eval.py --lang en --models small.en,medium.en,large-v3-turbo
+gate_entry | Ramesh has come for flat 711 to deliver groceries.
+gate_entry | My name is Divya Sharma, I am here to meet Karthik in flat B 204.
+gate_entry | Suresh Kumar from Amazon, parcel for flat 1102, his number is 9876543210.
+gate_entry | Lakshmi the maid is here for flat C 303.
+gate_entry | My name is Arjun, I am visiting Priya in flat 506 for a birthday party, my phone number is 8123456789.
+gate_entry | Electrician Venkatesh has come to repair the fan in flat 902.
+gate_entry | Swiggy delivery for flat A 12, the delivery boy is Imran.
+expense | Paid 450 rupees to Raju for vegetables.
+expense | Paid 1200 rupees for the electricity bill.
+expense | Gave Manjunath 300 rupees for auto fare.
+expense | Paid 85 rupees for milk and bread.
+expense | Spent 2,500 rupees on the plumber Shankar for fixing the kitchen tap.

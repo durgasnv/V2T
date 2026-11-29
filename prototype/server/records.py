@@ -24,7 +24,9 @@ EXTRACTION_RULES = (
     "You turn a transcript of a short voice note into a JSON record of type '{title}'. "
     "Fields:\n{fields}\n"
     "Rules: copy values as the speaker said them. Use null for anything not said. "
-    "Never guess or invent a value. Write numbers as digits (सात सौ ग्यारह -> 711, "
+    "Never guess or invent a value. The speaker may be a guard describing someone, or the "
+    "person themselves (\"my name is X\" / \"मेरा नाम X है\" means X is their own name). "
+    "Write numbers as digits (सात सौ ग्यारह -> 711, "
     "four hundred -> 400). Keep names in the script they were spoken in. "
     "Output only the JSON object."
 )
@@ -84,15 +86,21 @@ def build_extraction_messages(transcript: str, schema: dict, language: str) -> l
     messages = [{"role": "system",
                  "content": EXTRACTION_RULES.format(title=_title(schema), fields=fields)}]
     examples = schema.get("examples", [])
-    example = next((e for e in examples if e.get("language") == language), None) \
-        or next((e for e in examples if e.get("language") == "en"), None)
-    if example:
+    chosen = [e for e in examples if e.get("language") == language] \
+        or [e for e in examples if e.get("language") == "en"]
+    for example in chosen:
         messages += [
             {"role": "user", "content": f"Transcript: «{example['transcript']}»"},
             {"role": "assistant", "content": json.dumps(example["fields"], ensure_ascii=False)},
         ]
     messages.append({"role": "user", "content": f"Transcript: «{transcript}»"})
     return messages
+
+
+def transcription_hint(schema: dict, language: str) -> str | None:
+    """Short text that tells Whisper what this kind of note is about (falls back to English)."""
+    hints = schema.get("hints") or {}
+    return hints.get(language) or hints.get("en") or None
 
 
 def _to_number(value, kind: str):

@@ -111,14 +111,14 @@ node tests/browser_e2e.mjs ~/.cache/ms-playwright/chromium-*/chrome-linux64/chro
 ## Voice records toolkit (voice note → text → record)
 
 The same server also turns short voice notes into structured records: for example
-*"Ramesh has come for flat 711"* becomes a gate entry `{visitor_name, flat, purpose, phone, time_in}`
+*"Ramesh has come for flat 711"* becomes a gate entry `{visitor_name, meeting, flat, purpose, phone, time_in}`
 and *"paid rupees 400 for auto fare"* becomes an expense `{amount, purpose, paid_to, paid_at}`.
 It works in three separate stages, and each one can be re-run on its own:
 
 | Stage | What it does | Output |
 |---|---|---|
 | 1 · Capture | Saves the raw recording with time, record type and language | `notes/<date>/<HHMMSS>-<type>-<lang>.wav` |
-| 2 · Transcribe | Whisper, language forced (`en` → `small.en`, `hi` → `small`) | `"transcript"` in the `.json` next to it |
+| 2 · Transcribe | Whisper, language forced (`en` → `small.en`, `hi` → Hindi-trained small), hinted with the record type | `"transcript"` in the `.json` next to it |
 | 3 · Record | Local AI fills the record type's fields, then code checks them | `"record"`: fields, `complete` / `needs_review`, problems |
 
 The record step never guesses: a field that wasn't said stays empty and is flagged, times come
@@ -143,18 +143,32 @@ today's notes with playback.
 **Adding a record type** = adding a file `schemas/<name>.json` (no code). Each field has
 `name`, `description` (shown to the AI), `type` (`string` / `integer` / `number`), `required`,
 optional `pattern` and `digits_only`, and `source` (`spoken`, or `capture_time` to fill it from
-the recording time). Add one `en` and one `hi` example. See `schemas/gate_entry.json`.
+the recording time). Add `en` and `hi` examples (all examples for the note's language are
+shown to the AI) and `hints`: one short line per language with the words this kind of note
+uses ("flat number, phone number"). Whisper gets the hint as context, which fixes mishearings
+like "flag number" → "flat number"; add names or words your notes use often there too.
+For Hindi, write numbers in the hint as digits ("फ्लैट नंबर 402"): a hint in words makes the
+Hindi model spell numbers out ("दो जीरो वन"), which the record step then gets wrong.
+See `schemas/gate_entry.json`. A gate entry works whether a guard describes the visitor
+("Ramesh has come for flat 711") or the visitor speaks ("my name is Asha, I'm here to meet
+Meera in flat 201"): `visitor_name` is the speaker, `meeting` is who they came to see.
 
 **Settings:** `NOTES_DIR` (default `prototype/notes/`, git-ignored: notes contain names and phone
 numbers), `NOTES_TZ` (e.g. `Asia/Kolkata`: **set this on WSL**, which runs in UTC even when Windows
 doesn't), `ASR_MODEL_EN`, `ASR_MODEL_HI`, plus the `LLM_*` settings above. The notes API only
 answers the server's own pages, even when `ALLOWED_ORIGINS="*"` is set for the extension.
 
-**Hindi:** uses the general multilingual Whisper `small` model (first use downloads ~480 MB and
-takes a few minutes). Quality must be checked with real Hindi recordings by a Hindi speaker: put
-them at `tests/gate_hi.wav` / `tests/expense_hi.wav` and `tests/smoke_notes.py` will print the results.
+**Hindi:** run **`tools/fetch-models.sh` once**. It downloads the Hindi-trained Whisper
+[`vasista22/whisper-hindi-small`](https://huggingface.co/vasista22/whisper-hindi-small) and converts
+it for faster-whisper into `models/whisper-hindi-small-ct2` (~240 MB, git-ignored). The converter
+needs PyTorch, so the script puts it in its own `models/.convert-venv` (~1 GB, safe to delete
+afterwards). Without the model, Hindi notes fail with a message telling you to run the script.
+On a real 24 s Hindi gate entry the general `small` model produced mostly garbage; this one got
+the name, flat, purpose and sentence right in about 7 s. Long numbers spoken in Hindi can still
+lose a digit, which the record step flags as `needs_review`. `ASR_MODEL_HI=small` switches back.
 
-**Speed on this laptop (CPU):** speech-to-text 2–4 s for a 4–10 s note; record 2–4 s with
+**Speed on this laptop (CPU):** speech-to-text 2–4 s for a 4–10 s English note, ~7 s for a 24 s
+Hindi note (`ASR_BEAM=1` is ~40% faster, slightly less careful); record 2–4 s with
 `qwen2.5:3b` once warm (the first record after a start takes ~20 s while the model loads).
 
 **Tests:** `.venv/bin/python tests/smoke_notes.py` (server running) checks real English clips;

@@ -1,23 +1,62 @@
 {
   "name": "expense",
   "version": 1,
-  "title": {"en": "Expense", "hi": "खर्च"},
+  "title": {
+    "en": "Expense",
+    "hi": "खर्च"
+  },
+  "hints": {
+    "en": "Expense. Paid rupees for, paid to.",
+    "hi": "खर्च। 400 रुपये दिए।"
+  },
   "fields": [
-    {"name": "amount", "type": "number", "required": true, "source": "spoken",
-     "description": "Amount paid in rupees, as a number in digits (for example 400)."},
-    {"name": "purpose", "type": "string", "required": true, "source": "spoken",
-     "description": "What the money was paid for, in the speaker's words."},
-    {"name": "paid_to", "type": "string", "required": false, "source": "spoken",
-     "description": "Who was paid, only if said."},
-    {"name": "paid_at", "type": "string", "required": false, "source": "capture_time",
-     "description": "When it was paid (taken from the recording time)."}
+    {
+      "name": "amount",
+      "type": "number",
+      "required": true,
+      "source": "spoken",
+      "description": "Amount paid in rupees, as a number in digits (for example 400)."
+    },
+    {
+      "name": "purpose",
+      "type": "string",
+      "required": true,
+      "source": "spoken",
+      "description": "What the money was paid for, in the speaker's words."
+    },
+    {
+      "name": "paid_to",
+      "type": "string",
+      "required": false,
+      "source": "spoken",
+      "description": "Who was paid, only if said."
+    },
+    {
+      "name": "paid_at",
+      "type": "string",
+      "required": false,
+      "source": "capture_time",
+      "description": "When it was paid (taken from the recording time)."
+    }
   ],
   "examples": [
-    {"language": "en",
-     "transcript": "paid two hundred fifty rupees to Raju for vegetables",
-     "fields": {"amount": 250, "purpose": "vegetables", "paid_to": "Raju"}},
-    {"language": "hi",
-     "transcript": "ऑटो के किराए के लिए चार सौ रुपये दिए",
-     "fields": {"amount": 400, "purpose": "ऑटो के किराए", "paid_to": null}}
+    {
+      "language": "en",
+      "transcript": "paid two hundred fifty rupees to Raju for vegetables",
+      "fields": {
+        "amount": 250,
+        "purpose": "vegetables",
+        "paid_to": "Raju"
+      }
+    },
+    {
+      "language": "hi",
+      "transcript": "ऑटो के किराए के लिए चार सौ रुपये दिए",
+      "fields": {
+        "amount": 400,
+        "purpose": "ऑटो के किराए",
+        "paid_to": null
+      }
+    }
   ]
 }

@@ -21,8 +21,10 @@ EXPENSE_JSON = json.dumps({"amount": 400, "purpose": "auto fare", "paid_to": Non
 class FakeTranscriber:
     def __init__(self, text="Ramesh has come for flat 711", error=None):
         self.text, self.error = text, error
+        self.prompts = []
 
-    def transcribe_language(self, pcm, language):
+    def transcribe_language(self, pcm, language, prompt=None):
+        self.prompts.append(prompt)
         if self.error:
             raise self.error
         return self.text, "fake-asr"
@@ -137,3 +139,11 @@ def test_failed_stages_count_as_pending(tmp_path):
     other = asyncio.run(deaf.run(ONE_SECOND, "expense", "en"))["id"]
     assert deaf.pending("transcribe") == [other]
     assert other not in deaf.pending("extract")
+
+
+def test_transcribe_uses_record_type_hint(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "hi"))
+    hint = tk.schemas["gate_entry"]["hints"]["hi"]
+    assert tk.transcriber.prompts == [hint]
+    assert note["transcript"]["prompt"] == hint

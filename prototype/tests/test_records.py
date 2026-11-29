@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from records import (build_extraction_messages, extract_record, load_schemas,  # noqa: E402
-                     ollama_format, validate)
+                     ollama_format, transcription_hint, validate)
 
 SCHEMAS = load_schemas()
 GATE = SCHEMAS["gate_entry"]
@@ -39,9 +39,9 @@ def test_shipped_schemas_load(tmp_path):
 
 def test_ollama_format_excludes_capture_time():
     fmt = ollama_format(GATE)
-    assert set(fmt["properties"]) == {"visitor_name", "flat", "purpose", "phone"}
+    assert set(fmt["properties"]) == {"visitor_name", "meeting", "flat", "purpose", "phone"}
     assert fmt["properties"]["flat"]["type"] == ["string", "null"]
-    assert set(fmt["required"]) == {"visitor_name", "flat", "purpose", "phone"}
+    assert set(fmt["required"]) == {"visitor_name", "meeting", "flat", "purpose", "phone"}
 
 
 def test_extraction_prompt_has_descriptions_and_language_example():
@@ -111,7 +111,7 @@ def test_extract_complete_record():
     assert record["fields"]["flat"] == "711"
     assert record["fields"]["time_in"] == TS
     assert record["model"] == "fake-llm"
-    assert record["schema_version"] == 1
+    assert record["schema_version"] == 2
     assert chat.calls[0]["fmt"] == ollama_format(GATE)
 
 
@@ -148,3 +148,28 @@ def test_wrong_phone_number_flagged():
     raw = {"visitor_name": "Mohan", "flat": "350", "purpose": None, "phone": "9876543211"}
     _fields, problems = validate(raw, GATE, "Mohan flat 350, number 987-654-3210", TS)
     assert problems == ["phone: not found in transcript"]
+
+
+def test_transcription_hint_per_language():
+    assert "flat" in transcription_hint(GATE, "en")
+    assert "फ्लैट" in transcription_hint(GATE, "hi")
+    assert transcription_hint(GATE, "ta") == transcription_hint(GATE, "en")
+    assert transcription_hint({"name": "x", "fields": []}, "en") is None
+
+
+def test_visitor_speaking_about_themselves():
+    """'My name is Asha, I'm here to meet Meera' -> visitor Asha, meeting Meera."""
+    examples = [e for e in GATE["examples"] if e["fields"].get("meeting")]
+    assert {e["language"] for e in examples} == {"en", "hi"}
+    messages = build_extraction_messages("मेरा नाम आशा है", GATE, "hi")
+    shown = "\n".join(m["content"] for m in messages)
+    for example in (e for e in GATE["examples"] if e["language"] == "hi"):
+        assert example["transcript"] in shown          # every Hindi example is shown
+    assert "my name is" in messages[0]["content"].lower()
+    raw = {"visitor_name": "आशा", "meeting": "मीरा", "flat": "201",
+           "purpose": "स्लीप ओवर", "phone": None}
+    said = "मेरा नाम आशा है और मैं मीरा को मीट करने जा रही हूं, फ्लैट नंबर 201, स्लीप ओवर"
+    fields, problems = validate(raw, GATE, said, TS)
+    assert problems == [] and fields["meeting"] == "मीरा"
+    raw["meeting"] = "सुनीता"
+    assert validate(raw, GATE, said, TS)[1] == ["meeting: not found in transcript"]

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from notes import LANGUAGES, NoteNotFound, NoteStore, decode_to_pcm16, now_iso
 from pipeline import ollama_chat
-from records import extract_record, load_schemas
+from records import extract_record, load_schemas, transcription_hint
 
 NOTES_DIR = Path(os.getenv("NOTES_DIR", Path(__file__).resolve().parent.parent / "notes"))
 
@@ -47,9 +47,11 @@ class Toolkit:
         t0 = time.monotonic()
         try:
             pcm = self.store.read_pcm(note_id)
+            schema = self.schemas.get(note["record_type"])
+            hint = transcription_hint(schema, note["language"]) if schema else None
             text, model = await asyncio.to_thread(
-                self.transcriber.transcribe_language, pcm, note["language"])
-            result = {"text": text, "model": model,
+                self.transcriber.transcribe_language, pcm, note["language"], hint)
+            result = {"text": text, "model": model, "prompt": hint,
                       "ms": int((time.monotonic() - t0) * 1000), "at": now_iso()}
         except Exception as e:
             result = {"error": _error(e)}

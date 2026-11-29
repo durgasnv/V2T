@@ -38,7 +38,8 @@ class FakeLoader:
         return self.models[name]
 
 
-def test_routes_languages_to_models():
+def test_routes_languages_to_models(monkeypatch):
+    monkeypatch.setitem(pipeline_module.ASR_MODELS, "hi", "small")
     loader = FakeLoader()
     pipe = Pipeline("small.en", loader=loader)
     text, model = pipe.transcribe_language(PCM, "hi")
@@ -46,7 +47,8 @@ def test_routes_languages_to_models():
     assert loader.models["small"].calls[0]["language"] == "hi"
 
 
-def test_models_load_once():
+def test_models_load_once(monkeypatch):
+    monkeypatch.setitem(pipeline_module.ASR_MODELS, "hi", "small")
     loader = FakeLoader()
     pipe = Pipeline("small.en", loader=loader)
     pipe.transcribe_language(PCM, "hi")
@@ -107,3 +109,24 @@ def test_broken_byte_characters_removed():
 
     pipe = Pipeline("small.en", loader=lambda name: Broken(name))
     assert pipe.transcribe_language(PCM, "en") == ("Paid Rs 400.", "small.en")
+
+
+def test_hint_becomes_initial_prompt_and_timestamps_stay_on():
+    loader = FakeLoader()
+    pipe = Pipeline("small.en", loader=loader)
+    pipe.transcribe_language(PCM, "en", prompt="Gate entry: visitor name, flat number.")
+    call = loader.models["small.en"].calls[0]
+    assert call["initial_prompt"] == "Gate entry: visitor name, flat number."
+    # The Hindi-trained model cuts sentences short when timestamps are switched off.
+    assert not call.get("without_timestamps")
+    pipe.transcribe_language(PCM, "en")
+    assert loader.models["small.en"].calls[1]["initial_prompt"] is None
+
+
+def test_hindi_defaults_to_local_hindi_trained_model():
+    assert pipeline_module.DEFAULT_HI_MODEL.endswith("models/whisper-hindi-small-ct2")
+
+
+def test_missing_local_model_says_how_to_get_it(tmp_path):
+    with pytest.raises(FileNotFoundError, match="fetch-models"):
+        pipeline_module._load_whisper(str(tmp_path / "models" / "whisper-hindi-small-ct2"))
