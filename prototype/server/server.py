@@ -15,6 +15,7 @@ Run:  python server/server.py        then open http://localhost:8765
 import asyncio
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -29,11 +30,17 @@ MIN_AUDIO_SECONDS = 0.3                     # shorter than this = accidental tap
 PREVIEW_WINDOW_SECONDS = 4                  # live preview shows only the most recent words
 HERE = Path(__file__).resolve().parent
 SDK_FILE = HERE.parent / "sdk" / "local-dictation.js"
+WORKLET_FILE = HERE.parent / "extension" / "pcm16-worklet.js"
 
 
 def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
-               shared_secret: str | None = None) -> FastAPI:
+               shared_secret: str | None = None, toolkit=None,
+               notes_origins: set[str] | None = None) -> FastAPI:
     app = FastAPI(title="Local Dictation")
+    if toolkit is not None:
+        from notes_api import add_notes_routes
+        # Never "any origin": notes hold names and phone numbers.
+        add_notes_routes(app, toolkit, notes_origins or set())
     model_lock = asyncio.Lock()             # one Whisper run at a time (CPU-bound)
 
     async def transcribe(pcm: bytes, init: dict, ctx: dict) -> tuple[str, int]:
@@ -69,6 +76,14 @@ def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
     @app.get("/")
     def demo_page():
         return FileResponse(HERE / "static" / "index.html")
+
+    @app.get("/notes")
+    def notes_page():
+        return FileResponse(HERE / "static" / "notes.html")
+
+    @app.get("/pcm16-worklet.js")
+    def worklet():
+        return FileResponse(WORKLET_FILE, media_type="application/javascript")
 
     @app.get("/sdk.js")
     def sdk():
@@ -142,7 +157,7 @@ def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
 
 def main():
     import uvicorn
-    from pipeline import Pipeline
+    from pipeline import Pipeline, ollama_chat, ollama_preload
 
     port = int(os.getenv("PORT", "8765"))
     # By default, only the demo page may connect. Set ALLOWED_ORIGINS="*" to allow any
@@ -154,12 +169,38 @@ def main():
         allowed = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
         allowed |= {o.strip() for o in env.split(",") if o.strip()}
     secret = os.getenv("SHARED_SECRET") or None
+    own = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
+    notes_origins = own | {o.strip() for o in env.split(",") if o.strip() and o.strip() != "*"}
     print("Loading Whisper model (first run downloads ~500 MB)…")
     pipeline = Pipeline()
+    from notes import NoteStore
+    from records import load_schemas
+    from voicekit import NOTES_DIR, Toolkit
+    toolkit = Toolkit(NoteStore(NOTES_DIR), pipeline, load_schemas())
+
+    def warm_up():
+        # Load the other languages' models and the LLM in the background, so the first note
+        # after a start isn't slow. The server answers meanwhile.
+        from notes import LANGUAGES
+        for language, problem in pipeline.warm_up(LANGUAGES).items():
+            print(f"Voice notes in '{language}' won't work: {problem}", flush=True)
+        try:
+            print("LLM ready:", asyncio.run(ollama_preload()), flush=True)
+            # Read each record type's fixed prompt start once; Ollama then reuses that work.
+            from records import build_extraction_messages, ollama_format
+            for schema in toolkit.schemas.values():
+                asyncio.run(ollama_chat(build_extraction_messages("", schema, "en"),
+                                        fmt=ollama_format(schema), num_predict=1))
+        except Exception as e:
+            print(f"LLM not loaded yet ({type(e).__name__}); is Ollama running?", flush=True)
+
+    threading.Thread(target=warm_up, daemon=True).start()
     print(f"Ready → open http://localhost:{port}")
     print("Allowed origins:", "ANY (extension mode)" if not allowed else ", ".join(sorted(allowed)))
     # 127.0.0.1 only: other computers on your network cannot reach this server.
-    uvicorn.run(create_app(pipeline, allowed, shared_secret=secret),
+    print(f"Voice notes → http://localhost:{port}/notes  (stored in {NOTES_DIR})")
+    uvicorn.run(create_app(pipeline, allowed, shared_secret=secret, toolkit=toolkit,
+                           notes_origins=notes_origins),
                 host="127.0.0.1", port=port, log_level="warning")
 
 

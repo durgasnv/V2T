@@ -108,6 +108,78 @@ ALLOWED_ORIGINS=http://127.0.0.1:8000 .venv/bin/python server/server.py   # in a
 node tests/browser_e2e.mjs ~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome
 ```
 
+## Voice records toolkit (voice note → text → record)
+
+The same server also turns short voice notes into structured records: for example
+*"Ramesh has come for flat 711"* becomes a gate entry `{visitor_name, meeting, flat, purpose, phone, time_in}`
+and *"paid rupees 400 for auto fare"* becomes an expense `{amount, purpose, paid_to, paid_at}`.
+It works in three separate stages, and each one can be re-run on its own:
+
+| Stage | What it does | Output |
+|---|---|---|
+| 1 · Capture | Saves the raw recording with time, record type and language | `notes/<date>/<HHMMSS>-<type>-<lang>.wav` |
+| 2 · Transcribe | Whisper, language forced (`en` → `small.en`, `hi` → Hindi-trained small), hinted with the record type | `"transcript"` in the `.json` next to it |
+| 3 · Record | Local AI fills the record type's fields, then code checks them | `"record"`: fields, `complete` / `needs_review`, problems |
+
+The record step never guesses: a field that wasn't said stays empty and is flagged, times come
+from the recording, not the AI, and names that aren't in the transcript are flagged.
+Dictation's "clean up" step is not used for records.
+
+**Web page:** open **http://localhost:8765/notes**, pick the record type and language, hold the
+button, speak, release. You see the transcript, the record (problem fields highlighted) and
+today's notes with playback.
+
+**Command line** (any audio file; run from `prototype/`):
+
+```bash
+.venv/bin/python server/voicekit.py run note.wav --type gate_entry --lang hi   # all 3 stages
+.venv/bin/python server/voicekit.py capture note.m4a --type expense --lang en  # stage 1 → prints id
+.venv/bin/python server/voicekit.py transcribe --all-pending                   # stage 2
+.venv/bin/python server/voicekit.py extract <id> --type expense                # stage 3 (re-run, re-type)
+.venv/bin/python server/voicekit.py list --status needs_review
+.venv/bin/python server/voicekit.py show <id>
+```
+
+**Adding a record type** = adding a file `schemas/<name>.json` (no code). Each field has
+`name`, `description` (shown to the AI), `type` (`string` / `integer` / `number`), `required`,
+optional `pattern` and `digits_only`, and `source` (`spoken`, or `capture_time` to fill it from
+the recording time). Add `en` and `hi` examples (all examples for the note's language are
+shown to the AI) and `hints`: one short line per language with the words this kind of note
+uses ("flat number, phone number"). Whisper gets the hint as context, which fixes mishearings
+like "flag number" → "flat number"; add names or words your notes use often there too.
+For Hindi, write numbers in the hint as digits ("फ्लैट नंबर 402"): a hint in words makes the
+Hindi model spell numbers out ("दो जीरो वन"), which the record step then gets wrong.
+See `schemas/gate_entry.json`. A gate entry works whether a guard describes the visitor
+("Ramesh has come for flat 711") or the visitor speaks ("my name is Asha, I'm here to meet
+Meera in flat 201"): `visitor_name` is the speaker, `meeting` is who they came to see.
+
+**Settings:** `NOTES_DIR` (default `prototype/notes/`, git-ignored: notes contain names and phone
+numbers), `NOTES_TZ` (e.g. `Asia/Kolkata`: **set this on WSL**, which runs in UTC even when Windows
+doesn't), `ASR_MODEL_EN`, `ASR_MODEL_HI`, plus the `LLM_*` settings above. The notes API only
+answers the server's own pages, even when `ALLOWED_ORIGINS="*"` is set for the extension.
+
+**Hindi:** run **`tools/fetch-models.sh` once**. It downloads the Hindi-trained Whisper
+[`vasista22/whisper-hindi-small`](https://huggingface.co/vasista22/whisper-hindi-small) and converts
+it for faster-whisper into `models/whisper-hindi-small-ct2` (~240 MB, git-ignored). The converter
+needs PyTorch, so the script puts it in its own `models/.convert-venv` (~1 GB, safe to delete
+afterwards). Without the model, Hindi notes fail with a message telling you to run the script.
+On a real 24 s Hindi gate entry the general `small` model produced mostly garbage; this one got
+the name, flat, purpose and sentence right in about 7 s. Long numbers spoken in Hindi can still
+lose a digit, which the record step flags as `needs_review`. `ASR_MODEL_HI=small` switches back.
+
+**Numbers said in English inside Hindi** ("मेरा फोन नंबर है nine six seven…") stop the Hindi model,
+so Hindi notes also get a quick English pass that keeps **only the numbers** it hears (its words are
+often invented on Hindi audio). The AI sees them next to the transcript, the checker accepts them,
+and the page shows them under the transcript. Adds ~4–5 s.
+
+**Speed on this laptop (CPU):** speech-to-text 2–4 s for a 4–10 s English note, ~10–15 s for a 25 s
+Hindi note (Hindi model + numbers pass) (`ASR_BEAM=1` is ~40% faster, slightly less careful); record ~5 s (English) to ~10 s (long Hindi note) with
+`qwen2.5:3b`. The server loads every model in the background as it starts and asks Ollama to keep
+the LLM in memory for `LLM_KEEP_ALIVE` (default `2h`), so the first note isn't slow either.
+
+**Tests:** `.venv/bin/python tests/smoke_notes.py` (server running) checks real English clips;
+`node tests/notes_e2e.mjs <chrome>` drives the `/notes` page with a fake microphone.
+
 ## 2-minute demo script for mentors
 
 1. **The idea (15 s).** "Wispr Flow streams your voice to its cloud. I rebuilt the same flow so it runs entirely on my laptop. No internet, no audio leaves the machine."
