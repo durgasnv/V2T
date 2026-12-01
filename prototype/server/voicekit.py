@@ -17,10 +17,12 @@ from pathlib import Path
 
 from notes import LANGUAGES, NoteNotFound, NoteStore, decode_to_pcm16, now_iso
 from pipeline import ollama_chat
-from records import extract_record, load_schemas, transcription_hint
+from records import extract_record, load_names, load_schemas, transcription_hint
 
 NOTES_DIR = Path(os.getenv("NOTES_DIR", Path(__file__).resolve().parent.parent / "notes"))
 
+
+NAMES_FILE = Path(os.getenv("NAMES_FILE", Path(__file__).resolve().parent.parent / "names.txt"))
 
 # Languages whose notes also get an English pass for numbers said in English (see
 # Pipeline.transcribe_numbers). Indian speakers often say phone numbers in English.
@@ -34,6 +36,8 @@ def _error(e: Exception) -> str:
 class Toolkit:
     def __init__(self, store: NoteStore, transcriber, schemas: dict[str, dict], chat=ollama_chat):
         self.store, self.transcriber, self.schemas, self.chat = store, transcriber, schemas, chat
+
+        self.names_file = NAMES_FILE
 
     def _check(self, record_type: str, language: str | None = None) -> None:
         if record_type not in self.schemas:
@@ -53,7 +57,8 @@ class Toolkit:
         try:
             pcm = self.store.read_pcm(note_id)
             schema = self.schemas.get(note["record_type"])
-            hint = transcription_hint(schema, note["language"]) if schema else None
+            hint = (transcription_hint(schema, note["language"], load_names(self.names_file))
+                    if schema else None)
             text, model = await asyncio.to_thread(
                 self.transcriber.transcribe_language, pcm, note["language"], hint)
             result = {"text": text, "model": model, "prompt": hint}

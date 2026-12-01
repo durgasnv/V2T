@@ -50,8 +50,10 @@ class FakeChat:
 
 
 def make_toolkit(tmp_path, transcriber=None, chat=None):
-    return Toolkit(NoteStore(tmp_path / "notes"), transcriber or FakeTranscriber(),
-                   load_schemas(), chat=chat or FakeChat())
+    tk = Toolkit(NoteStore(tmp_path / "notes"), transcriber or FakeTranscriber(),
+                 load_schemas(), chat=chat or FakeChat())
+    tk.names_file = tmp_path / "no-names.txt"        # never the developer's own names.txt
+    return tk
 
 
 def test_run_writes_all_stages(tmp_path):
@@ -171,3 +173,26 @@ def test_numbers_pass_failure_keeps_the_transcript(tmp_path):
     assert note["transcript"]["text"] == "Ramesh has come for flat 711"
     assert note["transcript"]["numbers_error"] == "RuntimeError: boom"
     assert note["record"]["status"] == "complete"
+
+
+def test_names_file_reaches_whisper_and_is_reread(tmp_path):
+    tk = make_toolkit(tmp_path)
+    tk.names_file = tmp_path / "names.txt"
+    note_id = tk.capture(ONE_SECOND, "gate_entry", "en")["id"]
+    for content, expected in ((None, None), ("# staff\nRamesh\n\n Divya Sharma \n", "Names: Ramesh, Divya Sharma."),
+                              ("Imran\n", "Names: Imran.")):
+        if content:
+            tk.names_file.write_text(content, encoding="utf-8")
+        asyncio.run(tk.transcribe(note_id))
+        assert expected is None and "Names:" not in tk.transcriber.prompts[-1] \
+            or tk.transcriber.prompts[-1].endswith(expected)
+
+
+@pytest.mark.parametrize("content", [b"\xef\xbb\xbfRamesh\r\nJos\xe9\r\n", b"Ramesh\nImran"])
+def test_names_file_from_windows_does_not_break_transcription(tmp_path, content):
+    tk = make_toolkit(tmp_path)
+    tk.names_file = tmp_path / "names.txt"
+    tk.names_file.write_bytes(content)
+    note_id = tk.capture(ONE_SECOND, "gate_entry", "en")["id"]
+    assert "error" not in asyncio.run(tk.transcribe(note_id))["transcript"]
+    assert "Names: Ramesh, " in tk.transcriber.prompts[-1]
