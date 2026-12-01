@@ -291,3 +291,18 @@ def test_nothing_is_accepted_before_the_secret(pipe, first):
 
 def test_demo_page_can_send_the_secret(client):
     assert 'id="secret"' in client.get("/").text
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ('She said "hello"', 'She said "hello"'), ('"Hello" was said', '"Hello" was said'),
+    ('"All of it."', "All of it."), ("«All of it.»", "All of it."),
+    ('"Yes" and "no"', '"Yes" and "no"')])
+def test_cleanup_only_removes_quotes_around_everything(monkeypatch, answer, expected):
+    import asyncio
+    import pipeline as pipeline_module
+
+    async def chat(*_a, **_k):
+        return answer, "fake"
+    monkeypatch.setattr(pipeline_module, "ollama_chat", chat)
+    pipeline = pipeline_module.Pipeline.__new__(pipeline_module.Pipeline)
+    assert asyncio.run(pipeline.cleanup("raw", {})) == expected
