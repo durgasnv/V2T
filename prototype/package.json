@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:sdk": "node --test tests/sdk.test.mjs",
     "test:browser": "node tests/browser_e2e.mjs"
   },
   "devDependencies": {

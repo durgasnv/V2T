@@ -120,7 +120,7 @@
     el.focus();
     if (cursor && cursor.range) {
       const sel = getSelection(); sel.removeAllRanges(); sel.addRange(cursor.range);
-    } else if (cursor && el.setSelectionRange) {
+    } else if (cursor && cursor.start != null && el.setSelectionRange) {   // null: email fields
       el.setSelectionRange(cursor.start, cursor.end);
     }
     // Smart spacing: "Hello" + "world" becomes "Hello world".
@@ -140,118 +140,136 @@
   }
 
   // ---- 4. One dictation session ------------------------------------------------------------
-  let session = null;   // { ws, audioCtx, stream, node, target, cursor }
+  // Every callback works on its own session `s`, never on "the current one": a late event from an
+  // old session must not touch a newer one. `s.done` means the session is over.
+  let session = null;
 
-  function fail(message) {
-    cleanupAudio();
-    if (session && session.ws) try { session.ws.close(); } catch (_) {}
-    session = null;
-    emit("error", { message });
-    showPill("⚠ " + message); setTimeout(() => showPill(""), 3000);
-  }
+  const inExtension = () => typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id;
 
-  function cleanupAudio(s = session) {
-    if (!s) return;
+  function cleanupAudio(s) {
     try { s.node && s.node.disconnect(); } catch (_) {}
     s.stream && s.stream.getTracks().forEach((t) => t.stop());
     s.audioCtx && s.audioCtx.close().catch(() => {});
     s.node = s.stream = s.audioCtx = null;
   }
 
-  async function start() {
+  function end(s) {
+    if (s.done) return false;
+    s.done = true; s.recording = false;
+    if (session === s) session = null;
+    cleanupAudio(s);
+    try { s.ws.close(); } catch (_) {}
+    return true;
+  }
+
+  function fail(s, message) {
+    if (!end(s)) return;
+    emit("error", { message });
+    showPill("⚠ " + message); setTimeout(() => { if (!session) showPill(""); }, 3000);
+  }
+
+  // The extension's secret is set on its options page; web pages can't read that storage.
+  async function readSecret() {
+    if (cfg.secret || !inExtension() || !chrome.storage) return cfg.secret;
+    return (await chrome.storage.local.get({ secret: "" })).secret;
+  }
+
+  async function start({ hold = false } = {}) {
     if (session) return;
     let target = document.activeElement;
     if (!isEditable(target)) target = cfg.fallbackTarget;
     if (!isEditable(target)) return;              // nowhere to type: do nothing
 
-    const s = session = { target, cursor: saveCursor(target), pending: [], recording: true };
+    const s = session = { target, cursor: saveCursor(target), pending: [], recording: true,
+                          hold, ready: false, done: false };
     emit("listening"); showPill("● Listening…");
 
     // Open the connection and the mic at the same time, to save a few hundred ms.
     const ws = s.ws = new WebSocket(cfg.server);
     ws.binaryType = "arraybuffer";
-    const opened = new Promise((resolve, reject) => {
-      ws.onopen = resolve;
-      ws.onerror = () => reject(new Error("Local server not reachable. Is server.py running?"));
-    });
+    const opened = new Promise((resolve) => { ws.onopen = resolve; });
+    ws.onerror = () => fail(s, "Local server not reachable. Is server.py running?");
+    ws.onclose = (ev) => fail(s, ev.code === 4403
+      ? "Server refused: check the shared secret" : "Connection closed before result");
     ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.type === "state" && s.recording) {
-        emit("partial", { text: msg.raw_text }); showPill("● " + (msg.raw_text || "Listening…"));
-      } else if (msg.type === "result") {
-        insertText(s.target, s.cursor, msg.text);
-        emit("result", msg); showPill("");
-        ws.close(); if (session === s) session = null;
-        emit("idle");
-      } else if (msg.type === "error") {
-        fail(msg.message);
+      if (s.done) return;
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "state" && s.recording) {
+          emit("partial", { text: msg.raw_text }); showPill("● " + (msg.raw_text || "Listening…"));
+        } else if (msg.type === "result") {
+          showPill("");
+          insertText(s.target, s.cursor, msg.text);
+          emit("result", msg);
+          end(s); emit("idle");
+        } else if (msg.type === "error") {
+          fail(s, msg.message);
+        }
+      } catch (err) {
+        fail(s, err.message);
       }
     };
-    opened.catch(() => {});                       // handled below; avoids console noise
-    ws.onclose = () => { if (session === s && !s.recording) fail("Connection closed before result"); };
 
     try {
       s.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+      if (s.done) return cleanupAudio(s);         // ended while the mic was starting
       s.audioCtx = new AudioContext();
       // Inside the extension, load the worklet from the extension's own file: strict sites
       // (Gmail etc.) block blob: scripts with their Content-Security-Policy.
-      const inExtension = typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id;
-      const url = inExtension ? chrome.runtime.getURL("pcm16-worklet.js")
+      const url = inExtension() ? chrome.runtime.getURL("pcm16-worklet.js")
         : URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
       await s.audioCtx.audioWorklet.addModule(url);
+      if (s.done) return cleanupAudio(s);
       s.node = new AudioWorkletNode(s.audioCtx, "pcm16-capture");
-      // Frames captured before the socket opens are queued, then sent.
-      s.node.port.onmessage = (e) =>
-        ws.readyState === WebSocket.OPEN ? ws.send(e.data) : s.pending.push(e.data);
+      // Frames captured before the server is ready are queued, then sent after init.
+      s.node.port.onmessage = (e) => {
+        if (!s.ready) s.pending.push(e.data);
+        else if (ws.readyState === WebSocket.OPEN) ws.send(e.data);
+      };
       s.audioCtx.createMediaStreamSource(s.stream).connect(s.node);
-      if (session !== s) return cleanupAudio(s);  // cancelled while the mic was starting
 
+      const secret = await readSecret();
       await opened;
+      if (s.done) return;
       ws.send(JSON.stringify({
         type: "init", language: cfg.language, cleanup: cfg.cleanup,
         dictionary: cfg.dictionary, style: cfg.style, editing: cfg.editing,
-        replacements: cfg.replacements, snippets: cfg.snippets, secret: cfg.secret,
+        replacements: cfg.replacements, snippets: cfg.snippets, secret,
       }));
       ws.send(JSON.stringify(readContext(target)));
       s.pending.forEach((buf) => ws.send(buf)); s.pending = [];
-      if (!s.recording) finish(s, false);         // key released during setup
+      s.ready = true;
+      if (!s.recording) commit(s);                // key released during setup
     } catch (err) {
-      const m = err && err.name === "NotAllowedError" ? "Microphone permission denied" : err.message;
-      fail(m);
+      fail(s, err && err.name === "NotAllowedError" ? "Microphone permission denied" : err.message);
+      cleanupAudio(s);
     }
   }
 
-  function finish(s, cancel) {
-    cleanupAudio(s);
-    if (s.ws.readyState !== WebSocket.OPEN) return;   // start() will finish once it opens
-    if (cancel) {
-      s.ws.send(JSON.stringify({ type: "cancel" })); s.ws.close();
-      if (session === s) session = null;
-      showPill(""); emit("idle");
-    } else {
-      s.pending.forEach((buf) => s.ws.send(buf)); s.pending = [];
-      s.ws.send(JSON.stringify({ type: "commit" }));
-      emit("processing"); showPill("… Transcribing");
-    }
+  function commit(s) {
+    s.ws.send(JSON.stringify({ type: "commit" }));
   }
 
   function stop(cancel = false) {
     const s = session;
     if (!s || !s.recording) return;
     s.recording = false;
-    if (cancel && s.ws.readyState !== WebSocket.OPEN) {
-      cleanupAudio(s); try { s.ws.close(); } catch (_) {}
-      session = null; showPill(""); emit("idle"); return;
+    if (cancel || !s.node) {                      // cancelled, or the mic never started
+      if (s.ready && s.ws.readyState === WebSocket.OPEN) s.ws.send(JSON.stringify({ type: "cancel" }));
+      end(s); showPill(""); emit("idle");
+      return;
     }
-    finish(s, cancel);
+    cleanupAudio(s);
+    emit("processing"); showPill("… Transcribing");
+    if (s.ready) commit(s);                       // otherwise start() commits once it is ready
   }
 
   // ---- 5. Hotkey: hold Ctrl+Shift+Space ----------------------------------------------------
   addEventListener("keydown", (e) => {
     if (e.code === "Space" && e.ctrlKey && e.shiftKey) {
       e.preventDefault(); e.stopPropagation();
-      if (!e.repeat) start();
+      if (!e.repeat) start({ hold: true });
     } else if (e.key === "Escape" && session && session.recording) {
       e.preventDefault(); stop(true);
     }
@@ -261,6 +279,10 @@
       e.preventDefault(); stop(false);
     }
   }, true);
+  // Alt-Tab while holding the keys: the keyup goes to another window, so stop here.
+  addEventListener("blur", () => {
+    if (session && session.recording && session.hold) stop(false);
+  });
 
   window.LocalDictation = { start, stop, config: cfg, isActive: () => !!(session && session.recording) };
 })();
