@@ -13,6 +13,7 @@ Protocol (modelled on Wispr Flow's flow_api.v1 TranscribeStream):
 Run:  python server/server.py        then open http://localhost:8765
 """
 import asyncio
+import hmac
 import json
 import os
 import threading
@@ -100,6 +101,7 @@ def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
         preview_task: asyncio.Task | None = None
         last_preview_bytes = 0
         committed = False
+        trusted = not shared_secret
 
         async def send_preview(audio: bytes):
             text, _ = await transcribe(audio, init, ctx)
@@ -111,6 +113,14 @@ def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
                 msg = await ws.receive()
                 if msg["type"] == "websocket.disconnect":
                     break
+                data = {} if msg.get("bytes") is not None else json.loads(msg.get("text") or "{}")
+                if shared_secret and data.get("type") == "init":
+                    given = data.get("secret")
+                    trusted = isinstance(given, str) and hmac.compare_digest(
+                        given.encode(), shared_secret.encode())
+                if not trusted:                                  # nothing works before the secret
+                    await ws.close(code=4403)
+                    return
                 if msg.get("bytes") is not None:                 # audio frame
                     pcm.extend(msg["bytes"])
                     # Live preview. It runs in the BACKGROUND so this loop keeps reading audio
@@ -124,12 +134,8 @@ def create_app(pipeline, allowed_origins: set[str], partials: bool = True,
                         window = bytes(pcm[-PREVIEW_WINDOW_SECONDS * BYTES_PER_SECOND:])
                         preview_task = asyncio.create_task(send_preview(window))
                     continue
-                data = json.loads(msg.get("text") or "{}")
                 kind = data.get("type")
                 if kind == "init":
-                    if shared_secret and data.get("secret") != shared_secret:
-                        await ws.close(code=4403)
-                        return
                     init, pcm, committed = data, bytearray(), False
                     last_preview_bytes = 0
                 elif kind == "context":

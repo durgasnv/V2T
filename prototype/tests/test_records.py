@@ -65,7 +65,7 @@ def test_validate_missing_required_and_capture_time():
                                             ("Rs 50", 50), (400, 400), ("12.5", 12.5)])
 def test_number_normalisation(said, expected):
     raw = {"amount": said, "purpose": "auto fare", "paid_to": None}
-    fields, problems = validate(raw, EXPENSE, "paid for auto fare", TS)
+    fields, problems = validate(raw, EXPENSE, f"paid {said} for auto fare", TS)
     assert fields["amount"] == expected
     assert problems == []
 
@@ -201,3 +201,163 @@ def test_prompt_start_is_the_same_for_every_language():
     hi = build_extraction_messages("रमेश फ्लैट 711", GATE, "hi", numbers=["711"])
     assert en[:-1] == hi[:-1]
     assert len(en) == 2 + 2 * len(GATE["examples"])
+
+
+def gate_problems(said, **values):
+    raw = {"visitor_name": "Ramesh", "flat": "711", **values}
+    return validate(raw, GATE, said, TS)[1]
+
+
+def amount_problems(amount, said, numbers=()):
+    raw = {"amount": amount, "purpose": "auto"}
+    return validate(raw, EXPENSE, said, TS, numbers)[1]
+
+
+@pytest.mark.parametrize("amount, said", [
+    (9000, "paid 400 for auto"), (40, "paid 400 for auto"), (400500, "paid 400 500 for auto"),
+    (200, "paid 1,200 for auto"), (500, "paid for auto"), (4000, "paid four hundred for auto")])
+def test_amount_that_was_not_said_is_flagged(amount, said):
+    assert amount_problems(amount, said) == ["amount: not found in transcript"]
+
+
+@pytest.mark.parametrize("amount, said", [
+    (1200, "paid 1,200 for auto"), (120000, "paid 1,20,000 for auto"), (12.5, "paid 12.50 for auto"),
+    (250, "paid two hundred fifty for auto"), (1250, "one thousand two hundred and fifty auto"),
+    (25, "paid twenty-five for auto"), (100, "paid a hundred for auto"), (150000, "1.5 lakh auto"),
+    (400, "auto चार सौ रुपये"), (150, "auto डेढ़ सौ"), (350, "auto साढ़े तीन सौ"),
+    (2075, "auto दो हज़ार पचहत्तर"), (500, "auto 5 सौ"), (400, "auto ४०० रुपये")])
+def test_amount_said_in_digits_or_words_is_accepted(amount, said):
+    assert amount_problems(amount, said) == []
+
+
+def test_amount_heard_only_by_the_english_pass_is_accepted():
+    assert amount_problems(400, "auto के लिए", ["400"]) == []
+
+
+@pytest.mark.parametrize("amount", [-400, 0])
+def test_amount_must_be_positive(amount):
+    assert "amount: too small" in amount_problems(amount, f"paid {amount} 400 for auto")
+
+
+@pytest.mark.parametrize("flat, said", [
+    ("1198", "Ramesh flat 711 phone 9876543210"), ("71", "Ramesh flat 711"),
+    ("1198", "Ramesh flat 711 9876543210"), ("71", "Ramesh flat 7 1 1"),
+    ("712", "Ramesh flat seven eleven"), ("B-711", "Ramesh flat 711")])
+def test_flat_must_be_a_whole_number_that_was_said(flat, said):
+    assert gate_problems(said, flat=flat) == ["flat: not found in transcript"]
+
+
+@pytest.mark.parametrize("flat, said", [
+    ("711", "Ramesh flat seven eleven"), ("711", "Ramesh flat 711 9876543210"),
+    ("711", "Ramesh flat 7 1 1"), ("201", "Ramesh फ्लैट दो जीरो वन"), ("B-204", "Ramesh flat B204"),
+    ("B-204", "Ramesh flat B two zero four"), ("204", "Ramesh flat two oh four")])
+def test_flat_that_was_said_is_accepted(flat, said):
+    assert gate_problems(said, flat=flat) == []
+
+
+@pytest.mark.parametrize("name", ["mes", "Ram"])
+def test_part_of_a_word_is_not_a_name(name):
+    assert gate_problems("Ramesh flat 711", visitor_name=name) == [
+        "visitor_name: not found in transcript"]
+
+
+def test_phone_not_said_is_flagged_even_without_digits_in_transcript():
+    assert gate_problems("Ramesh flat seven eleven", phone="9123456780") == [
+        "phone: not found in transcript"]
+
+
+def test_phone_said_in_words_is_accepted():
+    said = "Ramesh flat 711 number nine one two three four five six seven eight zero"
+    assert gate_problems(said, phone="9123456780") == []
+    said = "Ramesh flat 711 number nine one double three four five six seven eight zero"
+    assert gate_problems(said, phone="9133456780") == []
+
+
+def test_superscript_digit_in_transcript_does_not_crash():
+    assert amount_problems(400, "paid 400 for ² auto") == []
+
+
+# English numbers as the Hindi model writes them. The first two are its real output.
+@pytest.mark.parametrize("amount, said", [
+    (400, "पेट रुपये फोर हंड्रेड फोर ऑटो फेयर टू सुरेश"),
+    (711, "रमेश एस कम फ्लैट सेवन हंड्रेड एंड इलेवन टू डिलीवर पार्सल"),
+    (404, "auto फोर हंड्रेड फोर रुपये"), (250, "auto टू हंड्रेड फिफ्टी रुपये"),
+    (1250, "auto वन थाउजेंड टू हंड्रेड एंड फिफ्टी"), (25, "auto ट्वेंटी फाइव रुपीज"),
+    (15, "auto फिफ्टीन"), (90, "auto नाइंटी"), (150000, "auto 1.5 लैक")])
+def test_english_amount_written_in_hindi_script_is_accepted(amount, said):
+    assert amount_problems(amount, said + " auto") == []
+
+
+@pytest.mark.parametrize("amount, said", [
+    (404, "फोर हंड्रेड रुपये फोर auto"), (400, "auto फोर हंड्रेड फोर रुपये"),
+    (4000, "फोर हंड्रेड फोर auto"), (402, "auto फोर हंड्रेड एंड टूर")])
+def test_wrong_amount_is_flagged_for_hindi_script(amount, said):
+    assert amount_problems(amount, said) == ["amount: not found in transcript"]
+
+
+@pytest.mark.parametrize("flat, said", [
+    ("711", "Ramesh फ्लैट सेवन हंड्रेड एंड इलेवन टू डिलीवर पार्सल"),
+    ("711", "Ramesh फ्लैट सेवन इलेवन"), ("B-204", "Ramesh फ्लैट B टू ओ फोर में"),
+    ("704", "Ramesh फ्लैट सेवन जीरो फोर में")])
+def test_english_flat_written_in_hindi_script_is_accepted(flat, said):
+    assert gate_problems(said, flat=flat) == []
+
+
+def test_wrong_flat_is_flagged_for_hindi_script():
+    said = "Ramesh फ्लैट सेवन हंड्रेड एंड इलेवन टू डिलीवर"
+    assert gate_problems(said, flat="71") == ["flat: not found in transcript"]
+
+
+# small.en turned "four hundred" into "for 100": the wrong amount is in the transcript.
+@pytest.mark.parametrize("amount, said", [
+    (100, "Paid rupees for 100 for auto fare"), (150, "Paid rupees for 150 for auto"),
+    (1000, "Paid for 1,000 rupees auto"), (100, "paid rupees for hundred for auto"),
+    (100, "paid rupees to 100 for auto"), (100, "paid rupees for one hundred for auto")])
+def test_amount_after_for_or_to_is_unclear(amount, said):
+    assert amount_problems(amount, said) == ["amount: unclear, may be four/two instead of for/to"]
+
+
+@pytest.mark.parametrize("amount, said", [
+    (100, "paid 100 rupees for auto"), (400, "paid 400 for auto"), (450, "paid for 450 rupees auto"),
+    (900, "paid for 100 eggs auto 900 rupees"), (1001, "auto 1001"), (12, "paid for 12 rupees auto")])
+def test_clear_amounts_stay_accepted(amount, said):
+    assert amount_problems(amount, said) == []
+
+
+@pytest.mark.parametrize("phone, said", [
+    ("+91 98765 43210", "+91 98765 43210"), ("919876543210", "+919876543210"),
+    ("9876543210", "+919876543210"), ("09876543210", "098765 43210"), ("9876543210", "09876543210")])
+def test_phone_country_code_is_removed(phone, said):
+    raw = {"visitor_name": "Ramesh", "flat": "711", "phone": phone}
+    fields, problems = validate(raw, GATE, f"Ramesh flat 711, number {said}", TS)
+    assert (fields["phone"], problems) == ("9876543210", [])
+
+
+def test_invented_phone_with_country_code_is_still_flagged():
+    assert gate_problems("Ramesh flat 711, number +91 98765 43210", phone="919876543211") == [
+        "phone: not found in transcript"]
+
+
+def test_phone_that_really_starts_with_91_is_kept():
+    raw = {"visitor_name": "Ramesh", "flat": "711", "phone": "9198765432"}
+    fields, problems = validate(raw, GATE, "Ramesh flat 711, number 9198765432", TS)
+    assert (fields["phone"], problems) == ("9198765432", [])
+
+
+def test_names_are_added_to_the_english_hint_only():
+    base = transcription_hint(GATE, "en")
+    assert transcription_hint(GATE, "en", ["Ramesh", "Divya"]) == base + " Names: Ramesh, Divya."
+    assert transcription_hint(GATE, "hi", ["Ramesh"]) == transcription_hint(GATE, "hi")
+    assert transcription_hint(GATE, "en", []) == base
+
+
+def test_long_name_list_is_cut_at_a_whole_name():
+    hint = transcription_hint(GATE, "en", [f"Person{n}" for n in range(1000)])
+    names = hint.split("Names: ")[1].rstrip(".").split(", ")
+    assert names == [f"Person{n}" for n in range(len(names))]
+    assert 10 < len(names) and len(", ".join(names)) <= 300
+
+
+def test_names_are_not_added_for_expenses():
+    # With names in the hint, small.en heard a clean "four hundred" as "for 100".
+    assert transcription_hint(EXPENSE, "en", ["Ramesh"]) == transcription_hint(EXPENSE, "en")

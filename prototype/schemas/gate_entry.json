@@ -1,6 +1,7 @@
 {
   "name": "gate_entry",
   "version": 2,
+  "use_names": true,
   "title": {
     "en": "Gate entry",
     "hi": "गेट एंट्री"
@@ -45,6 +46,7 @@
       "source": "spoken",
       "pattern": "^[6-9]\\d{9}$",
       "digits_only": true,
+      "optional_prefixes": ["91", "0"],
       "description": "The visitor's 10-digit mobile number, in digits, only if said."
     },
     {

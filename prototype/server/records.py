@@ -10,15 +10,17 @@ import math
 import re
 import time
 import unicodedata
+from decimal import Decimal
 from pathlib import Path
 
 from notes import now_iso
 from pipeline import ollama_chat
+from spoken_numbers import DEVANAGARI_DIGITS, heard_amounts, heard_digits, unclear_amounts
 
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 FIELD_TYPES = {"string", "integer", "number"}
+MAX_NAMES_CHARS = 300
 SOURCES = {"spoken", "capture_time"}
-DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
 EXTRACTION_RULES = (
     "You turn a transcript of a short voice note into a JSON record of type '{title}'. "
@@ -101,10 +103,32 @@ def build_extraction_messages(transcript: str, schema: dict, language: str,
     return messages
 
 
-def transcription_hint(schema: dict, language: str) -> str | None:
-    """Short text that tells Whisper what this kind of note is about (falls back to English)."""
+def transcription_hint(schema: dict, language: str, names=()) -> str | None:
+    """Short text that tells Whisper what this kind of note is about (falls back to English).
+
+    `names` (people who come often) help Whisper spell them. English only: untested on Hindi.
+    Only for types with "use_names": on expenses, names made small.en mishear amounts.
+    """
     hints = schema.get("hints") or {}
-    return hints.get(language) or hints.get("en") or None
+    hint = hints.get(language) or hints.get("en") or None
+    if language != "en" or not names or not schema.get("use_names"):
+        return hint
+    used, length = [], 0                 # Whisper drops the START of a long prompt: keep it short
+    for name in names:
+        length += len(name) + 2
+        if length > MAX_NAMES_CHARS:
+            break
+        used.append(name)
+    return " ".join(filter(None, [hint, f"Names: {', '.join(used)}." if used else None])) or None
+
+
+def load_names(path: Path) -> list[str]:
+    """Names file: one per line, most frequent first. Missing file = no names."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    return [name for line in lines if (name := line.strip()) and not name.startswith("#")]
 
 
 def _to_number(value, kind: str):
@@ -131,25 +155,54 @@ def _normalise(text: str) -> str:
     return " ".join("".join(chars).split())
 
 
-def _digits(text: str) -> str:
-    return re.sub(r"\D", "", text.translate(DEVANAGARI_DIGITS))
+def _words(text: str) -> str:
+    """Normalised words with letters and digits apart ("B204", "B-204" -> "b 204")."""
+    text = _normalise(text.translate(DEVANAGARI_DIGITS))
+    return " ".join(re.sub(r"(?<=\d)(?=[^\W\d])|(?<=[^\W\d])(?=\d)", " ", text).split())
 
 
-def _not_heard(value: str, field: dict, heard: str) -> bool:
+def _has_words(words: str, heard: str) -> bool:
+    return f" {words} " in f" {heard} "              # whole words only: "Ram" is not in "Ramesh"
+
+
+def _amount_not_heard(value, transcript: str, numbers) -> bool:
+    heard = heard_amounts(transcript).union(*(heard_amounts(n) for n in numbers))
+    return Decimal(str(value)) not in heard
+
+
+def _not_heard(value: str, transcript: str, numbers) -> bool:
     """True when a string value can't have come from the transcript (catches invented values)."""
-    if not field.get("digits_only") and any(c.isalpha() for c in value) \
-            and _normalise(value) not in heard:
+    words, heard = _words(value), _words(transcript)
+    groups = re.findall(r"\d+", words)
+    if not groups:
+        return any(c.isalpha() for c in words) and not _has_words(words, heard)
+    digits = heard_digits(transcript).union(*(heard_digits(n) for n in numbers))
+    if "".join(groups) not in digits and not all(g in digits for g in groups):
         return True
-    # Digits must match when the transcript has digits too (spoken words like "seven eleven"
-    # can't be checked this way, so they are left alone).
-    digits, heard_digits = _digits(value), _digits(heard)
-    return bool(digits and heard_digits and digits not in heard_digits)
+    if _has_words(words, heard):
+        return False
+    # Numbers may be written differently ("B two zero four"), but the words must still be there.
+    return any(not _has_words(part.strip(), heard)
+               for part in re.split(r"\d+", words) if any(c.isalpha() for c in part))
+
+
+def _without_prefix(value: str, field: dict) -> str:
+    """"919876543210" -> "9876543210", only when the value doesn't fit the pattern as it is."""
+    pattern = field.get("pattern")
+    if pattern and not re.fullmatch(pattern, value):
+        for prefix in field.get("optional_prefixes", []):
+            if value.startswith(prefix) and re.fullmatch(pattern, value[len(prefix):]):
+                return value[len(prefix):]
+    return value
+
+
+def _spoken_forms(value: str, heard_as: str, field: dict) -> list[str]:
+    return [value, heard_as, *(p + value for p in field.get("optional_prefixes", []))]
 
 
 def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
              numbers=()) -> tuple[dict, list[str]]:
     fields, problems = {}, []
-    heard = _normalise(" ".join([transcript, *numbers]))
     for f in schema["fields"]:
         name = f["name"]
         if f.get("source", "spoken") == "capture_time":
@@ -170,6 +223,12 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
                 fields[name] = value if isinstance(value, str) else str(value)
                 problems.append(f"{name}: not a number")
                 continue
+            if "min" in f and value < f["min"]:
+                problems.append(f"{name}: too small")
+            elif _amount_not_heard(value, transcript, numbers):
+                problems.append(f"{name}: not found in transcript")
+            elif Decimal(str(value)) in unclear_amounts(transcript):
+                problems.append(f"{name}: unclear, may be four/two instead of for/to")
         else:
             value = str(value)
             if f.get("digits_only"):
@@ -179,11 +238,13 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
                     if f.get("required"):
                         problems.append(f"{name}: not said")
                     continue
+            heard_as = value
+            value = _without_prefix(value, f)
             if f.get("pattern") and not re.fullmatch(f["pattern"], value):
                 fields[name] = value
                 problems.append(f"{name}: invalid format")
                 continue
-            if _not_heard(value, f, heard):
+            if all(_not_heard(v, transcript, numbers) for v in _spoken_forms(value, heard_as, f)):
                 problems.append(f"{name}: not found in transcript")
         fields[name] = value
     return fields, problems

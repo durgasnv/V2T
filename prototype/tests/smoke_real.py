@@ -6,6 +6,7 @@ Pass:   sample.wav → raw transcript contains "quick brown fox".
 """
 import asyncio
 import json
+import os
 import sys
 import time
 import wave
@@ -23,7 +24,8 @@ async def main(cleanup: bool, messy: bool) -> int:
         pcm = w.readframes(w.getnframes())
 
     async with websockets.connect(URL, origin="http://127.0.0.1:8765") as ws:
-        await ws.send(json.dumps({"type": "init", "language": "en", "cleanup": cleanup}))
+        await ws.send(json.dumps({"type": "init", "language": "en", "cleanup": cleanup,
+                                  "secret": os.getenv("SHARED_SECRET", "")}))
         await ws.send(json.dumps({"type": "context", "site": "smoke-test", "before_text": ""}))
         step = FRAME_SAMPLES * 2
         for i in range(0, len(pcm), step):            # 40 ms frames, like the AudioWorklet

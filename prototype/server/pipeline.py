@@ -311,5 +311,11 @@ class Pipeline:
         """Raw transcript -> polished text via local Ollama. Raises on failure."""
         content, _model = await ollama_chat(build_cleanup_messages(raw, ctx),
                                             num_predict=max(64, len(raw.split()) * 3))
-        text = content.strip().strip("«»\"")
+        text = content.strip()
+        # Quotes around the whole answer are the model's; any other quotes belong to the text.
+        for left, right in ('""', "«»"):
+            inner = text[1:-1]
+            if len(text) > 1 and text[0] == left and text[-1] == right \
+                    and left not in inner and right not in inner:
+                text = inner.strip()
         return text or raw

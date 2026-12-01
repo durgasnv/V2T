@@ -33,7 +33,7 @@
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
          margin: 14px 2px 28px; color: var(--muted); font-size: 14px; }
   label { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; color: var(--text); }
-  input[type="text"], select { font: inherit; font-size: 14px; padding: 4px 8px; border: 1px solid var(--line);
+  input[type="text"], input[type="password"], select { font: inherit; font-size: 14px; padding: 4px 8px; border: 1px solid var(--line);
                                border-radius: 6px; background: var(--card); color: var(--text); }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
   .steps { display: grid; gap: 10px; }
@@ -80,6 +80,11 @@
     </select></label>
   </div>
 
+  <div class="row">
+    <label>Server secret <input id="secret" type="password" size="22" autocomplete="off"
+      placeholder="only if SHARED_SECRET is set"></label>
+  </div>
+
   <div class="card">
     <h2>What just happened</h2>
     <div class="steps">
@@ -122,10 +127,11 @@
 
   const syncOptions = () => {
     LocalDictation.config.dictionary = $("dict").value.split(",").map((w) => w.trim()).filter(Boolean);
+    LocalDictation.config.secret = $("secret").value;
     LocalDictation.config.style = $("style").value;
     LocalDictation.config.editing = $("editing").value;
   };
-  ["dict", "style", "editing"].forEach((id) => $(id).addEventListener("change", syncOptions));
+  ["dict", "style", "editing", "secret"].forEach((id) => $(id).addEventListener("change", syncOptions));
   syncOptions();
 
   $("cleanup").addEventListener("change", (e) => { LocalDictation.config.cleanup = e.target.checked; });

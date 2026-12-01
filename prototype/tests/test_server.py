@@ -274,3 +274,35 @@ def test_live_preview_does_not_delay_result():
         waited = _t.monotonic() - t0
     assert msg["audio_seconds"] == 8.0
     assert waited < 5.5, f"result took {waited:.1f}s after commit (preview backlog)"
+
+
+@pytest.mark.parametrize("first", [{"type": "commit"}, {"type": "context"}, {"type": "cancel"}, ONE_SECOND,
+                                   {"type": "init"}, {"type": "init", "secret": None},
+                                   {"type": "init", "secret": ["s3cret"]}])
+def test_nothing_is_accepted_before_the_secret(pipe, first):
+    c = TestClient(create_app(pipe, allowed_origins=set(), partials=False, shared_secret="s3cret"))
+    with pytest.raises(WebSocketDisconnect) as exc, c.websocket_connect("/v1/dictate") as ws:
+        ws.send_bytes(first) if isinstance(first, bytes) else ws.send_json(first)
+        ws.send_json({"type": "commit"})
+        ws.receive_json()
+    assert exc.value.code == 4403
+    assert pipe.seen_audio == []
+
+
+def test_demo_page_can_send_the_secret(client):
+    assert 'id="secret"' in client.get("/").text
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ('She said "hello"', 'She said "hello"'), ('"Hello" was said', '"Hello" was said'),
+    ('"All of it."', "All of it."), ("«All of it.»", "All of it."),
+    ('"Yes" and "no"', '"Yes" and "no"')])
+def test_cleanup_only_removes_quotes_around_everything(monkeypatch, answer, expected):
+    import asyncio
+    import pipeline as pipeline_module
+
+    async def chat(*_a, **_k):
+        return answer, "fake"
+    monkeypatch.setattr(pipeline_module, "ollama_chat", chat)
+    pipeline = pipeline_module.Pipeline.__new__(pipeline_module.Pipeline)
+    assert asyncio.run(pipeline.cleanup("raw", {})) == expected

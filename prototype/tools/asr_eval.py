@@ -107,8 +107,10 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     import pipeline
-    from records import load_schemas, transcription_hint
+    from records import load_names, load_schemas, transcription_hint
+    from voicekit import NAMES_FILE
     schemas = load_schemas()
+    names = load_names(NAMES_FILE)
 
     if args.dir:
         clips = list(clips_from_dir(args.dir, args.type))
@@ -133,7 +135,7 @@ def main(argv=None) -> int:
             for use_hint in hints:
                 errors, right, total, times = [], 0, 0, []
                 for clip_id, pcm, ref, record_type in clips:
-                    hint = transcription_hint(schemas[record_type], args.lang) \
+                    hint = transcription_hint(schemas[record_type], args.lang, names) \
                         if use_hint and record_type in schemas else None
                     t0 = time.monotonic()
                     text, _ = pipe.transcribe_language(pcm, args.lang, hint)

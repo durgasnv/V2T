@@ -50,8 +50,10 @@ class FakeChat:
 
 
 def make_toolkit(tmp_path, transcriber=None, chat=None):
-    return Toolkit(NoteStore(tmp_path / "notes"), transcriber or FakeTranscriber(),
-                   load_schemas(), chat=chat or FakeChat())
+    tk = Toolkit(NoteStore(tmp_path / "notes"), transcriber or FakeTranscriber(),
+                 load_schemas(), chat=chat or FakeChat())
+    tk.names_file = tmp_path / "no-names.txt"        # never the developer's own names.txt
+    return tk
 
 
 def test_run_writes_all_stages(tmp_path):
@@ -171,3 +173,86 @@ def test_numbers_pass_failure_keeps_the_transcript(tmp_path):
     assert note["transcript"]["text"] == "Ramesh has come for flat 711"
     assert note["transcript"]["numbers_error"] == "RuntimeError: boom"
     assert note["record"]["status"] == "complete"
+
+
+def done_note(tk, record_type="gate_entry", lang="en"):
+    return asyncio.run(tk.run(ONE_SECOND, record_type, lang))
+
+
+def test_changed_transcript_drops_the_old_record(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note_id = done_note(tk)["id"]
+    tk.transcriber.text = "Suresh has come for flat 350"
+    assert "record" not in asyncio.run(tk.transcribe(note_id))
+    assert tk.pending("extract") == [note_id]
+
+
+def test_changed_numbers_drop_the_old_record(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note_id = done_note(tk, lang="hi")["id"]
+    tk.transcriber.transcribe_numbers = lambda pcm: (["350"], "fake-en")
+    assert "record" not in asyncio.run(tk.transcribe(note_id))
+
+
+def test_same_transcript_keeps_the_record(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note = done_note(tk)
+    assert asyncio.run(tk.transcribe(note["id"]))["record"] == note["record"]
+
+
+def test_failed_rerun_keeps_transcript_and_record(tmp_path, capsys):
+    tk = make_toolkit(tmp_path)
+    note = done_note(tk)
+    tk.transcriber.error = RuntimeError("oom")
+    after = asyncio.run(tk.transcribe(note["id"]))
+    assert (after["transcript"], after["record"]) == (note["transcript"], note["record"])
+    assert after["transcript_error"] == "RuntimeError: oom"
+    main(["transcribe", note["id"]], toolkit=tk)
+    assert "RuntimeError: oom" in capsys.readouterr().out
+    tk.transcriber.error = None
+    assert "transcript_error" not in asyncio.run(tk.transcribe(note["id"]))
+
+
+def test_all_pending_type_is_a_filter(tmp_path):
+    tk = make_toolkit(tmp_path)
+    ids = {}
+    for record_type in ("gate_entry", "expense"):
+        ids[record_type] = tk.capture(ONE_SECOND, record_type, "en")["id"]
+        asyncio.run(tk.transcribe(ids[record_type]))
+    assert main(["extract", "--all-pending", "--type", "expense"], toolkit=tk) == 0
+    assert "record" in tk.store.load(ids["expense"])
+    gate = tk.store.load(ids["gate_entry"])
+    assert gate["record_type"] == "gate_entry" and "record" not in gate
+
+
+def test_all_pending_rejects_unknown_type(tmp_path):
+    assert main(["extract", "--all-pending", "--type", "stock"], toolkit=make_toolkit(tmp_path)) == 2
+
+
+def test_id_and_all_pending_together_are_rejected(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note_id = tk.capture(ONE_SECOND, "expense", "en")["id"]
+    assert main(["transcribe", note_id, "--all-pending"], toolkit=tk) == 2
+
+
+def test_names_file_reaches_whisper_and_is_reread(tmp_path):
+    tk = make_toolkit(tmp_path)
+    tk.names_file = tmp_path / "names.txt"
+    note_id = tk.capture(ONE_SECOND, "gate_entry", "en")["id"]
+    for content, expected in ((None, None), ("# staff\nRamesh\n\n Divya Sharma \n", "Names: Ramesh, Divya Sharma."),
+                              ("Imran\n", "Names: Imran.")):
+        if content:
+            tk.names_file.write_text(content, encoding="utf-8")
+        asyncio.run(tk.transcribe(note_id))
+        assert expected is None and "Names:" not in tk.transcriber.prompts[-1] \
+            or tk.transcriber.prompts[-1].endswith(expected)
+
+
+@pytest.mark.parametrize("content", [b"\xef\xbb\xbfRamesh\r\nJos\xe9\r\n", b"Ramesh\nImran"])
+def test_names_file_from_windows_does_not_break_transcription(tmp_path, content):
+    tk = make_toolkit(tmp_path)
+    tk.names_file = tmp_path / "names.txt"
+    tk.names_file.write_bytes(content)
+    note_id = tk.capture(ONE_SECOND, "gate_entry", "en")["id"]
+    assert "error" not in asyncio.run(tk.transcribe(note_id))["transcript"]
+    assert "Names: Ramesh, " in tk.transcriber.prompts[-1]

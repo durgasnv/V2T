@@ -94,3 +94,29 @@ def test_list_orders_by_real_time_across_time_zones(tmp_path):
     utc_later = store.save_audio(ONE_SECOND, "expense", "en",
                                  datetime(2026, 11, 28, 16, 0, tzinfo=timezone.utc))["id"]
     assert [n["id"] for n in store.list()] == [utc_later, ist_evening]
+
+
+def test_capture_time_without_zone_gets_notes_timezone(tmp_path, monkeypatch):
+    import notes as notes_module
+    monkeypatch.setattr(notes_module, "NOTES_TZ", "Asia/Kolkata")
+    note = NoteStore(tmp_path).save_audio(ONE_SECOND, "expense", "en", datetime(2026, 11, 28, 10))
+    assert note["captured_at"] == "2026-11-28T10:00:00+05:30"
+
+
+def test_list_includes_old_notes_saved_without_zone(tmp_path):
+    store = NoteStore(tmp_path)
+    a = store.save_audio(ONE_SECOND, "expense", "en", AT)["id"]
+    b = store.save_audio(ONE_SECOND, "expense", "en", AT + timedelta(days=3))["id"]
+    store.update(b, "captured_at", "2026-12-01T09:42:15")
+    assert [n["id"] for n in store.list()] == [b, a]
+
+
+@pytest.mark.parametrize("content", [b"{", b"[]", b"{}", b"\xff", b'{"captured_at": "soon"}',
+                                     b'{"captured_at": 5}', b'{"captured_at": "2026-11-28T10:00:00Z"}'])
+def test_list_skips_and_logs_unreadable_note(tmp_path, caplog, content):
+    store = NoteStore(tmp_path)
+    good = store.save_audio(ONE_SECOND, "expense", "en", AT)["id"]
+    bad = store.save_audio(ONE_SECOND, "gate_entry", "en", AT)["id"]
+    (tmp_path / f"{bad}.json").write_bytes(content)
+    assert [n["id"] for n in store.list()] == [good]
+    assert "gate_entry" in caplog.text

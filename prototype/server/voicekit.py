@@ -17,10 +17,12 @@ from pathlib import Path
 
 from notes import LANGUAGES, NoteNotFound, NoteStore, decode_to_pcm16, now_iso
 from pipeline import ollama_chat
-from records import extract_record, load_schemas, transcription_hint
+from records import extract_record, load_names, load_schemas, transcription_hint
 
 NOTES_DIR = Path(os.getenv("NOTES_DIR", Path(__file__).resolve().parent.parent / "notes"))
 
+
+NAMES_FILE = Path(os.getenv("NAMES_FILE", Path(__file__).resolve().parent.parent / "names.txt"))
 
 # Languages whose notes also get an English pass for numbers said in English (see
 # Pipeline.transcribe_numbers). Indian speakers often say phone numbers in English.
@@ -34,6 +36,8 @@ def _error(e: Exception) -> str:
 class Toolkit:
     def __init__(self, store: NoteStore, transcriber, schemas: dict[str, dict], chat=ollama_chat):
         self.store, self.transcriber, self.schemas, self.chat = store, transcriber, schemas, chat
+
+        self.names_file = NAMES_FILE
 
     def _check(self, record_type: str, language: str | None = None) -> None:
         if record_type not in self.schemas:
@@ -53,7 +57,8 @@ class Toolkit:
         try:
             pcm = self.store.read_pcm(note_id)
             schema = self.schemas.get(note["record_type"])
-            hint = transcription_hint(schema, note["language"]) if schema else None
+            hint = (transcription_hint(schema, note["language"], load_names(self.names_file))
+                    if schema else None)
             text, model = await asyncio.to_thread(
                 self.transcriber.transcribe_language, pcm, note["language"], hint)
             result = {"text": text, "model": model, "prompt": hint}
@@ -66,8 +71,14 @@ class Toolkit:
                     result["numbers_error"] = _error(e)
             result.update(ms=int((time.monotonic() - t0) * 1000), at=now_iso())
         except Exception as e:
+            if "text" in (note.get("transcript") or {}):     # keep the earlier, good transcript
+                return self.store.set_fields(note_id, transcript_error=_error(e))
             result = {"error": _error(e)}
-        return self.store.update(note_id, "transcript", result)
+        old = note.get("transcript") or {}
+        changed = any(old.get(key) != result.get(key) for key in ("text", "numbers"))
+        # A record made from a different transcript is out of date: drop it, so it is redone.
+        stale = ("record",) if changed else ()
+        return self.store.set_fields(note_id, remove=("transcript_error", *stale), transcript=result)
 
     async def extract(self, note_id: str, record_type: str | None = None) -> dict:
         note = self.store.load(note_id)
@@ -91,8 +102,11 @@ class Toolkit:
         await self.transcribe(note_id)
         return await self.extract(note_id)
 
-    def pending(self, stage: str) -> list[str]:
+    def pending(self, stage: str, record_type: str | None = None) -> list[str]:
         notes = self.store.list()
+        if record_type:
+            self._check(record_type)
+            notes = [n for n in notes if n["record_type"] == record_type]
         # A stage is pending if it never ran or it failed (e.g. Ollama was off): retry those.
         if stage == "transcribe":
             return [n["id"] for n in notes if "text" not in (n.get("transcript") or {})]
@@ -147,13 +161,19 @@ def main(argv: list[str] | None = None, toolkit: Toolkit | None = None) -> int:
         elif args.cmd in ("transcribe", "extract"):
             if not args.id and not args.all_pending:
                 raise ValueError("give a note id or --all-pending")
-            ids = tk.pending(args.cmd) if args.all_pending else [args.id]
+            if args.id and args.all_pending:
+                raise ValueError("give a note id or --all-pending, not both")
+            # With --all-pending, --type picks which notes to run; with an id, it changes the type.
+            record_type = getattr(args, "type", None)
+            ids = tk.pending(args.cmd, record_type) if args.all_pending else [args.id]
+            new_type = None if args.all_pending else record_type
             for note_id in ids:
                 if args.cmd == "transcribe":
                     note = asyncio.run(tk.transcribe(note_id))
-                    print(note_id, (note["transcript"].get("text") or note["transcript"].get("error")))
+                    print(note_id, note.get("transcript_error") or note["transcript"].get("text")
+                          or note["transcript"].get("error"))
                 else:
-                    note = asyncio.run(tk.extract(note_id, args.type))
+                    note = asyncio.run(tk.extract(note_id, new_type))
                     print(note_id, note["record"].get("status") or note["record"].get("error"))
         elif args.cmd == "show":
             _print_note(tk.store.load(args.id))
