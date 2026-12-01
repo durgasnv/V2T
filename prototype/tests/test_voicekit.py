@@ -175,6 +175,66 @@ def test_numbers_pass_failure_keeps_the_transcript(tmp_path):
     assert note["record"]["status"] == "complete"
 
 
+def done_note(tk, record_type="gate_entry", lang="en"):
+    return asyncio.run(tk.run(ONE_SECOND, record_type, lang))
+
+
+def test_changed_transcript_drops_the_old_record(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note_id = done_note(tk)["id"]
+    tk.transcriber.text = "Suresh has come for flat 350"
+    assert "record" not in asyncio.run(tk.transcribe(note_id))
+    assert tk.pending("extract") == [note_id]
+
+
+def test_changed_numbers_drop_the_old_record(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note_id = done_note(tk, lang="hi")["id"]
+    tk.transcriber.transcribe_numbers = lambda pcm: (["350"], "fake-en")
+    assert "record" not in asyncio.run(tk.transcribe(note_id))
+
+
+def test_same_transcript_keeps_the_record(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note = done_note(tk)
+    assert asyncio.run(tk.transcribe(note["id"]))["record"] == note["record"]
+
+
+def test_failed_rerun_keeps_transcript_and_record(tmp_path, capsys):
+    tk = make_toolkit(tmp_path)
+    note = done_note(tk)
+    tk.transcriber.error = RuntimeError("oom")
+    after = asyncio.run(tk.transcribe(note["id"]))
+    assert (after["transcript"], after["record"]) == (note["transcript"], note["record"])
+    assert after["transcript_error"] == "RuntimeError: oom"
+    main(["transcribe", note["id"]], toolkit=tk)
+    assert "RuntimeError: oom" in capsys.readouterr().out
+    tk.transcriber.error = None
+    assert "transcript_error" not in asyncio.run(tk.transcribe(note["id"]))
+
+
+def test_all_pending_type_is_a_filter(tmp_path):
+    tk = make_toolkit(tmp_path)
+    ids = {}
+    for record_type in ("gate_entry", "expense"):
+        ids[record_type] = tk.capture(ONE_SECOND, record_type, "en")["id"]
+        asyncio.run(tk.transcribe(ids[record_type]))
+    assert main(["extract", "--all-pending", "--type", "expense"], toolkit=tk) == 0
+    assert "record" in tk.store.load(ids["expense"])
+    gate = tk.store.load(ids["gate_entry"])
+    assert gate["record_type"] == "gate_entry" and "record" not in gate
+
+
+def test_all_pending_rejects_unknown_type(tmp_path):
+    assert main(["extract", "--all-pending", "--type", "stock"], toolkit=make_toolkit(tmp_path)) == 2
+
+
+def test_id_and_all_pending_together_are_rejected(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note_id = tk.capture(ONE_SECOND, "expense", "en")["id"]
+    assert main(["transcribe", note_id, "--all-pending"], toolkit=tk) == 2
+
+
 def test_names_file_reaches_whisper_and_is_reread(tmp_path):
     tk = make_toolkit(tmp_path)
     tk.names_file = tmp_path / "names.txt"

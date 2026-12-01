@@ -232,7 +232,7 @@ function showNote(note) {
   if (rec.error) {
     const p = document.createElement("p"); p.className = "notice"; p.textContent = "⚠ " + rec.error; box.appendChild(p); return;
   }
-  box.appendChild(badge(rec.status));
+  if (rec.status) box.appendChild(badge(rec.status));
   const table = document.createElement("table");
   const problems = rec.problems || [];
   for (const [name, value] of Object.entries(rec.fields || {})) {
