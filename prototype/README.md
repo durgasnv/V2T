@@ -74,7 +74,7 @@ Server environment variables:
 | `LLM_MODEL` | `qwen2.5:3b` | Cleanup model; falls back on HTTP 404. |
 | `LLM_FALLBACK_MODEL` | `qwen2.5:1.5b` | Used when the preferred model is not pulled. |
 | `LLM_TIMEOUT` | `60` | Seconds allowed for cleanup. |
-| `SHARED_SECRET` | unset | Require `secret` in `init` — recommended in extension mode. |
+| `SHARED_SECRET` | unset | Refuse every connection that does not send this secret first — recommended in extension mode. Enter it in the demo page's **Server secret** box, or in the extension's options (Chrome → Extensions → Local Dictation → Details → Extension options). |
 
 Page/extension config (`window.LocalDictationConfig` before loading `/sdk.js`, or
 `LocalDictation.config` afterwards):
@@ -102,6 +102,8 @@ snippets are deliberately exact string maps; the LLM handles fillers, false star
 .venv/bin/python tests/smoke_real.py       # real speech → text test (server must be running)
 .venv/bin/python tests/smoke_real.py --messy   # shows raw vs cleaned on "um… no wait…" speech
 
+npm run test:sdk                           # dictation script tests (fake browser, no install)
+
 # Browser test: real Chromium with a fake microphone playing tests/messy.wav
 npm install && npx playwright-core install chromium     # one time
 ALLOWED_ORIGINS=http://127.0.0.1:8000 .venv/bin/python server/server.py   # in another terminal
@@ -122,7 +124,9 @@ It works in three separate stages, and each one can be re-run on its own:
 | 3 · Record | Local AI fills the record type's fields, then code checks them | `"record"`: fields, `complete` / `needs_review`, problems |
 
 The record step never guesses: a field that wasn't said stays empty and is flagged, times come
-from the recording, not the AI, and names that aren't in the transcript are flagged.
+from the recording, not the AI, and any name or number that isn't in the transcript is flagged
+(numbers said in words, "four hundred" / "चार सौ", are understood). Transcribing a note again
+removes its record if the text changed; a failed re-run keeps the old text.
 Dictation's "clean up" step is not used for records.
 
 **Web page:** open **http://localhost:8765/notes**, pick the record type and language, hold the
@@ -136,13 +140,14 @@ today's notes with playback.
 .venv/bin/python server/voicekit.py capture note.m4a --type expense --lang en  # stage 1 → prints id
 .venv/bin/python server/voicekit.py transcribe --all-pending                   # stage 2
 .venv/bin/python server/voicekit.py extract <id> --type expense                # stage 3 (re-run, re-type)
+.venv/bin/python server/voicekit.py extract --all-pending --type expense       # only pending expenses
 .venv/bin/python server/voicekit.py list --status needs_review
 .venv/bin/python server/voicekit.py show <id>
 ```
 
 **Adding a record type** = adding a file `schemas/<name>.json` (no code). Each field has
 `name`, `description` (shown to the AI), `type` (`string` / `integer` / `number`), `required`,
-optional `pattern` and `digits_only`, and `source` (`spoken`, or `capture_time` to fill it from
+optional `pattern`, `digits_only` and `min` (smallest allowed number), and `source` (`spoken`, or `capture_time` to fill it from
 the recording time). Add `en` and `hi` examples (all examples for the note's language are
 shown to the AI) and `hints`: one short line per language with the words this kind of note
 uses ("flat number, phone number"). Whisper gets the hint as context, which fixes mishearings
@@ -157,6 +162,11 @@ Meera in flat 201"): `visitor_name` is the speaker, `meeting` is who they came t
 numbers), `NOTES_TZ` (e.g. `Asia/Kolkata`: **set this on WSL**, which runs in UTC even when Windows
 doesn't), `ASR_MODEL_EN`, `ASR_MODEL_HI`, plus the `LLM_*` settings above. The notes API only
 answers the server's own pages, even when `ALLOWED_ORIGINS="*"` is set for the extension.
+
+**Names:** to help Whisper spell people who come often, put them in `prototype/names.txt`
+(git-ignored; or set `NAMES_FILE`), one per line, most frequent first (about 300 characters are
+used). English notes only, and only for record types with
+`"use_names": true` (gate entry): on expenses, names made Whisper mishear amounts. The file is read again for every note.
 
 **Hindi:** run **`tools/fetch-models.sh` once**. It downloads the Hindi-trained Whisper
 [`vasista22/whisper-hindi-small`](https://huggingface.co/vasista22/whisper-hindi-small) and converts
