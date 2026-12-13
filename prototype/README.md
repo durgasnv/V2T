@@ -118,7 +118,7 @@ It works in three separate stages, and each one can be re-run on its own:
 | Stage | What it does | Output |
 |---|---|---|
 | 1 · Capture | Saves the raw recording with time, record type and language | `notes/<date>/<HHMMSS>-<type>-<lang>.wav` |
-| 2 · Transcribe | Whisper, language forced (`en` → `small.en`, `hi` → Hindi-trained small), hinted with the record type | `"transcript"` in the `.json` next to it |
+| 2 · Transcribe | Whisper, language forced (`en` → `small.en`, `hi` / `te` → Hindi- / Telugu-trained small), hinted with the record type | `"transcript"` in the `.json` next to it |
 | 3 · Record | Local AI fills the record type's fields, then code checks them | `"record"`: fields, `complete` / `needs_review`, problems |
 
 The record step never guesses: a field that wasn't said stays empty and is flagged, times come
@@ -143,8 +143,8 @@ today's notes with playback.
 **Adding a record type** = adding a file `schemas/<name>.json` (no code). Each field has
 `name`, `description` (shown to the AI), `type` (`string` / `integer` / `number`), `required`,
 optional `pattern` and `digits_only`, and `source` (`spoken`, or `capture_time` to fill it from
-the recording time). Add `en` and `hi` examples (all examples for the note's language are
-shown to the AI) and `hints`: one short line per language with the words this kind of note
+the recording time). Add `en`, `hi` and `te` examples (the AI sees the
+English and Hindi ones for every note, the Telugu ones for Telugu notes; keep those to two) and `hints`: one short line per language with the words this kind of note
 uses ("flat number, phone number"). Whisper gets the hint as context, which fixes mishearings
 like "flag number" → "flat number"; add names or words your notes use often there too.
 For Hindi, write numbers in the hint as digits ("फ्लैट नंबर 402"): a hint in words makes the
@@ -155,10 +155,11 @@ Meera in flat 201"): `visitor_name` is the speaker, `meeting` is who they came t
 
 **Settings:** `NOTES_DIR` (default `prototype/notes/`, git-ignored: notes contain names and phone
 numbers), `NOTES_TZ` (e.g. `Asia/Kolkata`: **set this on WSL**, which runs in UTC even when Windows
-doesn't), `ASR_MODEL_EN`, `ASR_MODEL_HI`, plus the `LLM_*` settings above. The notes API only
+doesn't), `ASR_MODEL_EN`, `ASR_MODEL_HI`, `ASR_MODEL_TE`, plus the `LLM_*` settings above. The notes API only
 answers the server's own pages, even when `ALLOWED_ORIGINS="*"` is set for the extension.
 
-**Hindi:** run **`tools/fetch-models.sh` once**. It downloads the Hindi-trained Whisper
+**Hindi and Telugu:** run **`tools/fetch-models.sh` once** (`tools/fetch-models.sh telugu` for only
+one). For Hindi it downloads the Hindi-trained Whisper
 [`vasista22/whisper-hindi-small`](https://huggingface.co/vasista22/whisper-hindi-small) and converts
 it for faster-whisper into `models/whisper-hindi-small-ct2` (~240 MB, git-ignored). The converter
 needs PyTorch, so the script puts it in its own `models/.convert-venv` (~1 GB, safe to delete
@@ -171,6 +172,20 @@ lose a digit, which the record step flags as `needs_review`. `ASR_MODEL_HI=small
 so Hindi notes also get a quick English pass that keeps **only the numbers** it hears (its words are
 often invented on Hindi audio). The AI sees them next to the transcript, the checker accepts them,
 and the page shows them under the transcript. Adds ~4–5 s.
+
+**Telugu** works the same way, with
+[`vasista22/whisper-telugu-small`](https://huggingface.co/vasista22/whisper-telugu-small) and the
+English numbers pass. Two things differ, because the local AI turned "ఐదు వందల మూడు" (503) into flat 402:
+number words are turned into digits by rules (`server/telugu.py`) before the AI sees them, and a
+record is `needs_review` if it has any number that wasn't heard. Forms the rules don't know
+("రెండున్నర వందలు") stay in words, so they get flagged, not guessed. The saved transcript keeps
+what Whisper wrote.
+On 16 public news-style clips (FLEURS `te_in`, 2026-12-13) about a third of words differed from the
+reference, partly word spacing, and 5–6 of 8 numbers were right. It has **not been measured on real
+gate or expense notes yet**: record `tools/eval_sentences_te.txt`, then run
+`.venv/bin/python tools/asr_eval.py --lang te --models models/whisper-telugu-small-ct2 --show`.
+A misheard number can still pass as complete if it is a valid number. A 7 s note took 13 s to
+transcribe and 20 s to fill in as the first Telugu note after a start; later records took 6–13 s.
 
 **Speed on this laptop (CPU):** speech-to-text 2–4 s for a 4–10 s English note, ~10–15 s for a 25 s
 Hindi note (Hindi model + numbers pass) (`ASR_BEAM=1` is ~40% faster, slightly less careful); record ~5 s (English) to ~10 s (long Hindi note) with
