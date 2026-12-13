@@ -26,3 +26,14 @@ def test_sentences_file_parses():
     items = read_sentences(Path(__file__).resolve().parents[1] / "tools" / "eval_sentences_en.txt")
     assert len(items) == 12
     assert {t for t, _ in items} == {"gate_entry", "expense"}
+
+
+def test_telugu_number_words_count_as_the_number():
+    assert numbers_right("ఫ్లాట్ 503", "ఫ్లాట్ ఐదు వందల మూడు") == (1, 1)
+    assert wer("ఫ్లాట్ 503 కి", "ఫ్లాట్ ఐదు వందల మూడు కి") == 0
+
+
+def test_telugu_sentences_file_parses():
+    items = read_sentences(Path(__file__).resolve().parents[1] / "tools" / "eval_sentences_te.txt")
+    assert len(items) == 10
+    assert {t for t, _ in items} == {"gate_entry", "expense"}

@@ -19,6 +19,7 @@ from telugu import words_to_digits  # noqa: E402
     ("పదిహేను వందలు", "1500"),
     ("రెండు లక్షల యాభై వేలు", "250000"),
     ("నూట యాభై వేలు", "150000"),
+    ("వంద వేలు", "100000"),
     ("ఇరవై ఐదు", "25"),
     ("ఫ్లాట్ ఐదు.", "ఫ్లాట్ 5."),
 ])
@@ -62,6 +63,8 @@ def test_separate_numbers_are_not_glued(said, expected):
 @pytest.mark.parametrize("said", [
     "రెండున్నర వందలు ఇచ్చాను",          # 250: "half" is not handled, so don't offer 100
     "ఐదు వందల ఇరవయ్యైదు",                # 525 in a joined spelling: don't offer 500
+    "ఫ్లాట్ ఎన్ని వందల రెండు",           # 802 misheard (real audio): don't offer 102
+    "వందల మంది వచ్చారు",                 # "hundreds of people"
     "ఒక పార్సెల్ వచ్చింది",                # "a parcel"
     "వందన, లక్ష్మి వచ్చారు",              # names that start like numbers
     "ఫోన్ 98765 43210",

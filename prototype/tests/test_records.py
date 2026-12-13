@@ -201,7 +201,13 @@ def test_prompt_start_is_the_same_for_every_language():
     en = build_extraction_messages("Ramesh flat 711", GATE, "en")
     hi = build_extraction_messages("रमेश फ्लैट 711", GATE, "hi", numbers=["711"])
     assert en[:-1] == hi[:-1]
-    assert len(en) == 2 + 2 * len(GATE["examples"])
+    shared = [e for e in GATE["examples"] if e["language"] != "te"]
+    assert len(en) == 2 + 2 * len(shared)
+    # Telugu examples come after that shared start, and only for Telugu notes: in every prompt they
+    # changed an English answer ("B 204" became "B204", which the checker then flagged).
+    te = build_extraction_messages("రమేష్ ఫ్లాట్ 711", GATE, "te")
+    assert te[:len(en) - 1] == en[:-1]
+    assert len(te) == 2 + 2 * len(GATE["examples"])
 
 
 # ---- Telugu ---------------------------------------------------------------------------------

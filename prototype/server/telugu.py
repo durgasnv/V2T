@@ -25,14 +25,15 @@ TENS = {
     "ఏభై": 50, "అరవై": 60, "డెబ్బై": 70, "డెబ్భై": 70, "ఎనభై": 80, "ఎనబై": 80, "తొంభై": 90,
     "తొంబై": 90,
 }
-SCALES = {
-    "వంద": 100, "వందల": 100, "వందలు": 100, "నూరు": 100, "వెయ్యి": 1000, "వేయి": 1000,
-    "వేల": 1000, "వేలు": 1000, "లక్ష": 100000, "లక్షల": 100000, "లక్షలు": 100000,
-}
+SCALES = {"వంద": 100, "నూరు": 100, "వెయ్యి": 1000, "వేయి": 1000, "లక్ష": 100000}
+# "hundreds", "thousands": only a number when a count comes before them.
+PLURAL_SCALES = {"వందల": 100, "వందలు": 100, "వేల": 1000, "వేలు": 1000,
+                 "లక్షల": 100000, "లక్షలు": 100000}
+SCALE_KINDS = ("scale", "scales")
 REPEATS = {"డబుల్": 2, "ట్రిపుల్": 3}
 KINDS = {word: (kind, value)
          for kind, words in (("unit", UNITS), ("teen", TEENS), ("ten", TENS), ("scale", SCALES),
-                             ("repeat", REPEATS), ("one-scale", {"నూట": 100}))
+                             ("scales", PLURAL_SCALES), ("repeat", REPEATS), ("one-scale", {"నూట": 100}))
          for word, value in words.items()}
 SUFFIXES = ("లోకి", "లోని", "కి", "కు", "లో", "ని", "ను", "తో")
 
@@ -43,6 +44,10 @@ _NUMBER = re.compile(rf"((?:{_WORD})+)‌?({'|'.join(SUFFIXES)})?")
 _STEMS = re.compile("|".join(sorted({w for w in KINDS} | {w[:-1] for w in (*TEENS, *TENS)},
                                     key=len, reverse=True)))
 _TOKEN = re.compile(r"[^\s,.;:!?।]+")
+
+
+class Unclear(ValueError):
+    """Number words that don't add up to a number."""
 
 
 def _tokens(word: str) -> tuple[list[tuple], str] | None:
@@ -78,7 +83,9 @@ def _one_number(tokens: list[tuple], i: int) -> tuple[str, int]:
             break
         count, after = _below_hundred(tokens, i)
         scale = tokens[after] if after < len(tokens) else (None, 0)
-        if scale[0] == "scale" and scale[1] < ceiling and count != 0:
+        if scale[0] in SCALE_KINDS and scale[1] < ceiling and count != 0:
+            if count is None and scale[0] == "scales":
+                raise Unclear
             total += (1 if count is None else count) * scale[1]
             ceiling, i = scale[1], after + 1
         elif kind == "one-scale" and value < ceiling:            # "నూట" is always one hundred
@@ -86,13 +93,13 @@ def _one_number(tokens: list[tuple], i: int) -> tuple[str, int]:
             ceiling, i = value, i + 1
         elif count is not None and i == start:
             return (value if kind == "digits" else str(count)), after
-        elif count and count < ceiling and not (scale[0] == "scale" and scale[1] <= total):
+        elif count and count < ceiling and not (scale[0] in SCALE_KINDS and scale[1] <= total):
             total += count
             i = after
             break
         else:
             break
-    if i < len(tokens) and tokens[i][0] == "scale" and tokens[i][1] > total > 0:
+    if i < len(tokens) and tokens[i][0] in SCALE_KINDS and tokens[i][1] > total > 0:
         total, i = total * tokens[i][1], i + 1                   # "నూట యాభై వేలు"
     return str(total), max(i, start + 1)
 
@@ -101,14 +108,14 @@ def _read(tokens: list[tuple]) -> str | None:
     """A run of number tokens -> digits. Short groups are digits said one after another."""
     if all(kind == "digits" for kind, _v in tokens):
         return None                                              # already written as digits
-    groups, i = [], 0
+    groups, i = [], 0                                            # may raise Unclear
     while i < len(tokens):
         if tokens[i][0] == "repeat" and not (i + 1 < len(tokens) and tokens[i + 1][0] == "unit"):
-            return None
+            raise Unclear
         text, i = _one_number(tokens, i)
         groups.append(text)
     if all(len(g) <= 3 and (len(g) < 3 or len(set(g)) == 1) for g in groups) \
-            and not {"scale", "one-scale"} & {kind for kind, _v in tokens}:
+            and not {"scale", "scales", "one-scale"} & {kind for kind, _v in tokens}:
         return "".join(groups)
     return ", ".join(groups)
 
@@ -135,7 +142,10 @@ def words_to_digits(text: str) -> str:
             continue
         unclear = any(0 <= k < len(words) and _tokens(words[k].group()) is None
                       and _STEMS.match(words[k].group()) for k in (i - 1, j))
-        digits = None if unclear else _read(tokens)
+        try:
+            digits = None if unclear else _read(tokens)
+        except Unclear:
+            digits = None
         if digits is not None:
             out += [text[position:words[i].start()], digits, suffix]
             position = words[j - 1].end()

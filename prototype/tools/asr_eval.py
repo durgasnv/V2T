@@ -22,12 +22,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "server"))
 
+from telugu import words_to_digits  # noqa: E402
+
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
 
 # ---- scoring --------------------------------------------------------------------------------
 def words(text: str) -> list[str]:
-    """Lower-case words without punctuation. '98765 43210', '7-1-1' and 'B-204' count as one word."""
+    """Lower-case words without punctuation. '98765 43210', '7-1-1' and 'B-204' count as one word.
+    Telugu number words count as the number, as they do in the record step."""
+    text = words_to_digits(text)
     text = text.translate(DEVANAGARI_DIGITS).casefold()
     text = re.sub(r"(?<=\d)[\s,.\-]+(?=\d)", "", text)
     text = re.sub(r"(?<!\S)([a-z])[\s\-]+(?=\d)", r"\1", text)      # "B-204", "B 204" -> "b204"

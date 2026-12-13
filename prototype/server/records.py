@@ -88,9 +88,14 @@ def build_extraction_messages(transcript: str, schema: dict, language: str,
         f"{f['description']}" for f in _spoken(schema))
     messages = [{"role": "system",
                  "content": EXTRACTION_RULES.format(title=_title(schema), fields=fields)}]
-    # Every example, whatever the note's language: the prompt then starts the same way for all
-    # notes of this type, and Ollama reuses its work on that start (saves 5-20 s on this CPU).
-    for example in schema.get("examples", []):
+    # English and Hindi examples, whatever the note's language: the prompt then starts the same way
+    # for all notes of this type, and Ollama reuses its work on that start (saves 5-20 s on this
+    # CPU). Telugu examples follow for Telugu notes only: they changed some English answers.
+    examples = schema.get("examples", [])
+    shown = [e for e in examples if e["language"] != "te"]
+    if language == "te":
+        shown += [e for e in examples if e["language"] == "te"]
+    for example in shown:
         messages += [
             {"role": "user", "content": f"Transcript: «{example['transcript']}»"},
             {"role": "assistant", "content": json.dumps(example["fields"], ensure_ascii=False)},
