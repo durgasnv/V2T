@@ -13,11 +13,13 @@ import unicodedata
 from pathlib import Path
 
 from notes import now_iso
-from pipeline import ollama_chat
+from pipeline import digit_groups, ollama_chat
+from telugu import words_to_digits
 
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 FIELD_TYPES = {"string", "integer", "number"}
 SOURCES = {"spoken", "capture_time"}
+INVISIBLE_JOINERS = "\u200c\u200d"
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
 EXTRACTION_RULES = (
@@ -93,6 +95,8 @@ def build_extraction_messages(transcript: str, schema: dict, language: str,
             {"role": "user", "content": f"Transcript: «{example['transcript']}»"},
             {"role": "assistant", "content": json.dumps(example["fields"], ensure_ascii=False)},
         ]
+    if language == "te":
+        transcript = words_to_digits(transcript)
     content = f"Transcript: «{transcript}»"
     if numbers:
         content += ("\nNumbers an English speech model heard in the same audio (use them when the "
@@ -146,9 +150,23 @@ def _not_heard(value: str, field: dict, heard: str) -> bool:
     return bool(digits and heard_digits and digits not in heard_digits)
 
 
+def _without_joiners(text: str) -> str:
+    """Zero-width joiners are spelling details in Telugu ("అనిల్‌ని"): ignore them when comparing."""
+    return text.translate(dict.fromkeys(map(ord, INVISIBLE_JOINERS)))
+
+
 def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
-             numbers=()) -> tuple[dict, list[str]]:
+             numbers=(), language: str | None = None) -> tuple[dict, list[str]]:
+    """Check the model's answer against the transcript -> (clean fields, problems).
+
+    Telugu is checked more strictly: number words are converted by rules first, so EVERY number in
+    the record must be one that was heard. (The LLM turned "five hundred three" into 402.)
+    """
     fields, problems = {}, []
+    telugu = language == "te"
+    if telugu:
+        transcript = _without_joiners(words_to_digits(transcript))
+    heard_numbers = {*digit_groups(transcript, shortest=1), *numbers} if telugu else set()
     heard = _normalise(" ".join([transcript, *numbers]))
     for f in schema["fields"]:
         name = f["name"]
@@ -158,6 +176,8 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
         value = raw.get(name)
         if isinstance(value, str):
             value = value.strip()
+            if telugu:
+                value = words_to_digits(value).strip(INVISIBLE_JOINERS)
         if value is None or value == "":
             fields[name] = None
             if f.get("required"):
@@ -183,9 +203,13 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
                 fields[name] = value
                 problems.append(f"{name}: invalid format")
                 continue
-            if _not_heard(value, f, heard):
+            if _not_heard(_without_joiners(value) if telugu else value, f, heard):
+                fields[name] = value
                 problems.append(f"{name}: not found in transcript")
+                continue
         fields[name] = value
+        if telugu and not heard_numbers.issuperset(digit_groups(str(value), shortest=1)):
+            problems.append(f"{name}: not found in transcript")
     return fields, problems
 
 
@@ -203,7 +227,7 @@ async def extract_record(transcript: str, schema: dict, language: str, captured_
             raw = None
         if not isinstance(raw, dict):
             raise ValueError("model did not return JSON")
-    fields, problems = validate(raw, schema, transcript, captured_at, numbers or ())
+    fields, problems = validate(raw, schema, transcript, captured_at, numbers or (), language)
     return {
         "fields": fields,
         "status": "needs_review" if problems else "complete",

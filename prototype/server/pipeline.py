@@ -25,13 +25,15 @@ LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 # How long Ollama keeps the model in memory after the last use. Loading it again takes ~20 s.
 LLM_KEEP_ALIVE = os.getenv("LLM_KEEP_ALIVE", "2h")
 # Voice notes: one Whisper model per language, loaded the first time it is used.
-# Hindi uses a Hindi-trained Whisper small (vasista22/whisper-hindi-small), converted once by
-# tools/fetch-models.sh. It is far more accurate on Hindi than the general `small` model.
+# Hindi and Telugu use a Whisper small trained on that language (vasista22/whisper-<language>-small),
+# converted once by tools/fetch-models.sh: far more accurate than the general `small` model.
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 DEFAULT_HI_MODEL = str(MODELS_DIR / "whisper-hindi-small-ct2")
+DEFAULT_TE_MODEL = str(MODELS_DIR / "whisper-telugu-small-ct2")
 ASR_MODELS = {
     "en": os.getenv("ASR_MODEL_EN", ASR_MODEL),
     "hi": os.getenv("ASR_MODEL_HI", DEFAULT_HI_MODEL),
+    "te": os.getenv("ASR_MODEL_TE", DEFAULT_TE_MODEL),
 }
 
 CLEANUP_RULES = (
@@ -188,14 +190,14 @@ async def ollama_preload() -> str:
     raise RuntimeError("no LLM model available")
 
 
-def digit_groups(text: str) -> list[str]:
-    """Numbers of 2+ digits in a transcript, joined the way people say them:
+def digit_groups(text: str, shortest: int = 2) -> list[str]:
+    """Numbers of `shortest`+ digits in a transcript, joined the way people say them:
     "912-345-6780" / "912 345 6780" / "1, 2, 3, 4, 5" / "2,500" -> one number each."""
     text = re.sub(r"\b\d(?:[,\s\-]+\d\b){3,}", lambda m: re.sub(r"\D", "", m.group()), text)
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
     text = re.sub(r"(?<=\d)[ \-](?=\d)", "", text)
     groups = re.findall(r"\d+", text)
-    found = [n for n in groups if len(n) >= 2]
+    found = [n for n in groups if len(n) >= shortest]
     # A phone number said in parts ("12345, 67890"): offer the joined 10 digits as well.
     for i in range(len(groups)):
         joined = ""

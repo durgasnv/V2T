@@ -1,0 +1,13 @@
+# Read each line as its own note on http://localhost:8765/notes (language: తెలుగు), in order,
+# with the record type shown before the "|". Speak normally, the way you would at the gate.
+# Then: .venv/bin/python tools/asr_eval.py --lang te --models models/whisper-telugu-small-ct2 --show
+gate_entry | రమేష్ డెలివరీ కోసం ఫ్లాట్ 711 కి వచ్చారు.
+gate_entry | నా పేరు దివ్య, నేను ఫ్లాట్ 204 లో కార్తీక్‌ని కలవడానికి వచ్చాను.
+gate_entry | సురేష్ పార్సెల్ ఇవ్వడానికి ఫ్లాట్ 1102 కి వచ్చారు, ఫోన్ నంబర్ 9876543210.
+gate_entry | పనిమనిషి లక్ష్మి ఫ్లాట్ 303 కి వచ్చింది.
+gate_entry | నా పేరు అర్జున్, పుట్టినరోజు పార్టీ కోసం ఫ్లాట్ 506 లో ప్రియను కలవడానికి వచ్చాను.
+gate_entry | ఎలక్ట్రీషియన్ వెంకటేష్ ఫ్యాన్ రిపేర్ చేయడానికి ఫ్లాట్ 902 కి వచ్చారు.
+expense | కూరగాయల కోసం రాజుకి 450 రూపాయలు ఇచ్చాను.
+expense | కరెంట్ బిల్లు 1200 రూపాయలు కట్టాను.
+expense | ఆటో ఛార్జీ 300 రూపాయలు అయింది.
+expense | పాలు, బ్రెడ్ కోసం 85 రూపాయలు ఖర్చు అయింది.

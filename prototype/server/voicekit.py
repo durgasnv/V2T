@@ -24,7 +24,7 @@ NOTES_DIR = Path(os.getenv("NOTES_DIR", Path(__file__).resolve().parent.parent /
 
 # Languages whose notes also get an English pass for numbers said in English (see
 # Pipeline.transcribe_numbers). Indian speakers often say phone numbers in English.
-NUMBERS_PASS = ("hi",)
+NUMBERS_PASS = ("hi", "te")
 
 
 def _error(e: Exception) -> str:

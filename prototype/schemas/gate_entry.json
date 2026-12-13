@@ -3,11 +3,13 @@
   "version": 2,
   "title": {
     "en": "Gate entry",
-    "hi": "गेट एंट्री"
+    "hi": "गेट एंट्री",
+    "te": "గేట్ ఎంట్రీ"
   },
   "hints": {
     "en": "Gate entry. Visitor name, meeting, flat number, purpose of visit, phone number.",
-    "hi": "गेट एंट्री। फ्लैट नंबर 402, फोन नंबर 9876543210।"
+    "hi": "गेट एंट्री। फ्लैट नंबर 402, फोन नंबर 9876543210।",
+    "te": "గేట్ ఎంట్రీ. ఫ్లాట్ నంబర్ 402, ఫోన్ నంబర్ 9876543210."
   },
   "fields": [
     {
@@ -109,6 +111,28 @@
         "flat": "608",
         "purpose": "स्टडी सेशन",
         "phone": "9123456780"
+      }
+    },
+    {
+      "language": "te",
+      "transcript": "వెంకట్ డెలివరీ కోసం ఫ్లాట్ 305 కి వచ్చారు",
+      "fields": {
+        "visitor_name": "వెంకట్",
+        "meeting": null,
+        "flat": "305",
+        "purpose": "డెలివరీ",
+        "phone": null
+      }
+    },
+    {
+      "language": "te",
+      "transcript": "నా పేరు లక్ష్మి, నేను ఫ్లాట్ 204 లో సునీతను కలవడానికి వచ్చాను, పూజ కోసం, నా ఫోన్ నంబర్ 9876501234",
+      "fields": {
+        "visitor_name": "లక్ష్మి",
+        "meeting": "సునీత",
+        "flat": "204",
+        "purpose": "పూజ",
+        "phone": "9876501234"
       }
     }
   ]

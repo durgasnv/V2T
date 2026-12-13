@@ -3,11 +3,13 @@
   "version": 1,
   "title": {
     "en": "Expense",
-    "hi": "खर्च"
+    "hi": "खर्च",
+    "te": "ఖర్చు"
   },
   "hints": {
     "en": "Expense. Paid rupees for, paid to.",
-    "hi": "खर्च। 400 रुपये दिए।"
+    "hi": "खर्च। 400 रुपये दिए।",
+    "te": "ఖర్చు. 400 రూపాయలు ఇచ్చాను."
   },
   "fields": [
     {
@@ -55,6 +57,24 @@
       "fields": {
         "amount": 400,
         "purpose": "ऑटो के किराए",
+        "paid_to": null
+      }
+    },
+    {
+      "language": "te",
+      "transcript": "కూరగాయలు కొనడానికి రాజుకి 250 రూపాయలు ఇచ్చాను",
+      "fields": {
+        "amount": 250,
+        "purpose": "కూరగాయలు కొనడానికి",
+        "paid_to": "రాజు"
+      }
+    },
+    {
+      "language": "te",
+      "transcript": "ఆటో ఛార్జీ 120 రూపాయలు అయింది",
+      "fields": {
+        "amount": 120,
+        "purpose": "ఆటో ఛార్జీ",
         "paid_to": null
       }
     }

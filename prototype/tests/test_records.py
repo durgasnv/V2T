@@ -124,7 +124,8 @@ def test_non_json_raises():
 @pytest.mark.parametrize("schema", list(SCHEMAS.values()), ids=list(SCHEMAS))
 def test_shipped_examples_pass_their_own_validation(schema):
     for example in schema["examples"]:
-        _fields, problems = validate(example["fields"], schema, example["transcript"], TS)
+        _fields, problems = validate(example["fields"], schema, example["transcript"], TS,
+                                     language=example["language"])
         assert problems == [], (example["language"], problems)
 
 
@@ -160,7 +161,7 @@ def test_transcription_hint_per_language():
 def test_visitor_speaking_about_themselves():
     """'My name is Asha, I'm here to meet Meera' -> visitor Asha, meeting Meera."""
     examples = [e for e in GATE["examples"] if e["fields"].get("meeting")]
-    assert {e["language"] for e in examples} == {"en", "hi"}
+    assert {e["language"] for e in examples} == {"en", "hi", "te"}
     messages = build_extraction_messages("मेरा नाम आशा है", GATE, "hi")
     shown = "\n".join(m["content"] for m in messages)
     for example in (e for e in GATE["examples"] if e["language"] == "hi"):
@@ -201,3 +202,70 @@ def test_prompt_start_is_the_same_for_every_language():
     hi = build_extraction_messages("रमेश फ्लैट 711", GATE, "hi", numbers=["711"])
     assert en[:-1] == hi[:-1]
     assert len(en) == 2 + 2 * len(GATE["examples"])
+
+
+# ---- Telugu ---------------------------------------------------------------------------------
+TE_FLAT = "సురేష్ ఫ్లాట్ ఐదు వందల మూడు కి డెలివరీ కోసం వచ్చారు"
+
+
+def te_gate(**values):
+    return {"visitor_name": "సురేష్", "meeting": None, "flat": None, "purpose": None,
+            "phone": None, **values}
+
+
+@pytest.mark.parametrize("schema", list(SCHEMAS.values()), ids=list(SCHEMAS))
+def test_every_record_type_speaks_telugu(schema):
+    assert schema["title"]["te"]
+    assert transcription_hint(schema, "te") != transcription_hint(schema, "en")
+    assert 1 <= sum(e["language"] == "te" for e in schema["examples"]) <= 2
+
+
+def test_telugu_number_words_reach_the_model_as_digits():
+    assert "ఫ్లాట్ 503 కి" in build_extraction_messages(TE_FLAT, GATE, "te")[-1]["content"]
+
+
+def test_telugu_wrong_number_is_never_complete():
+    """The real failure: "five hundred three" came back as flat 402, marked complete."""
+    _fields, problems = validate(te_gate(flat="402"), GATE, TE_FLAT, TS, language="te")
+    assert problems == ["flat: not found in transcript"]
+    assert validate(te_gate(flat="503"), GATE, TE_FLAT, TS, language="te")[1] == []
+    fields, problems = validate(te_gate(flat="ఐదు వందల మూడు"), GATE, TE_FLAT, TS, language="te")
+    assert fields["flat"] == "503" and problems == []
+
+
+@pytest.mark.parametrize("said, amount, ok", [
+    ("ఆటో కోసం వెయ్యి రెండు వందలు ఇచ్చాను", 1200, True),
+    ("ఆటో కోసం రెండున్నర వందలు ఇచ్చాను", 100, False),        # 250, not understood: flag it
+    ("ఆటో కోసం 1,200 ఇచ్చాను", 200, False),                  # only part of the number
+    ("ఆటో కోసం వంద రెండు వందలు ఇచ్చాను", 100200, False),
+    ("ఆటో కోసం ఇచ్చాను", 50, False),                          # no number said at all
+])
+def test_telugu_amounts(said, amount, ok):
+    raw = {"amount": amount, "purpose": "ఆటో", "paid_to": None}
+    problems = validate(raw, EXPENSE, said, TS, language="te")[1]
+    assert problems == ([] if ok else ["amount: not found in transcript"])
+
+
+def test_telugu_numbers_pass_counts_as_heard():
+    raw = te_gate(flat="403", phone="9123456780")
+    said = "సురేష్ ఫ్లాట్ 403 ఫోన్ నంబర్"
+    assert validate(raw, GATE, said, TS, language="te")[1] == ["phone: not found in transcript"]
+    assert validate(raw, GATE, said, TS, ["9123456780"], language="te")[1] == []
+
+
+def test_telugu_name_with_invisible_joiner():
+    said = "సురేష్ అనిల్\u200cని కలవడానికి ఫ్లాట్ 402 కి వచ్చారు"
+    fields, problems = validate(te_gate(meeting="అనిల్\u200c", flat="402"), GATE, said, TS,
+                                language="te")
+    assert fields["meeting"] == "అనిల్" and problems == []
+
+
+def test_number_check_is_stricter_only_for_telugu():
+    raw = {"visitor_name": "रमेश", "flat": "402"}
+    assert validate(raw, GATE, "रमेश फ्लैट पांच सौ तीन", TS, language="hi")[1] == []
+
+
+def test_telugu_record_end_to_end():
+    chat = FakeChat(json.dumps(te_gate(flat="104"), ensure_ascii=False))
+    record = asyncio.run(extract_record(TE_FLAT, GATE, "te", TS, chat=chat))
+    assert record["status"] == "needs_review"

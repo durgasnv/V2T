@@ -59,6 +59,7 @@
     <div class="choices" id="langs" role="group" aria-label="Language">
       <button data-lang="en">English</button>
       <button data-lang="hi" lang="hi">हिंदी</button>
+      <button data-lang="te" lang="te">తెలుగు</button>
     </div>
     <div class="choices" id="types" role="group" aria-label="Record type"></div>
     <button id="rec">Click or hold to record</button>
@@ -89,12 +90,16 @@ const T = {
         today: "आज", last: "पिछला नोट", none: "आज कोई नोट नहीं।", noSpeech: "(कोई आवाज़ नहीं सुनी)", numbersHeard: "अंग्रेज़ी में सुने गए नंबर:",
         complete: "पूरा", needs_review: "जाँच ज़रूरी", error: "गड़बड़ी", mic: "माइक्रोफ़ोन उपलब्ध नहीं: ",
         sub: "छोटा वॉइस नोट रिकॉर्ड करें। वह सेव होगा, लिखा जाएगा, और रिकॉर्ड बनेगा। सब कुछ इसी कंप्यूटर पर रहता है।" },
+  te: { hold: "రికార్డ్ చేయడానికి క్లిక్ చేయండి లేదా నొక్కి పట్టుకోండి", release: "రికార్డ్ అవుతోంది… ఆపడానికి వదలండి లేదా క్లిక్ చేయండి", clickStop: "రికార్డ్ అవుతోంది… ఆపడానికి క్లిక్ చేయండి", saving: "రాస్తోంది, రికార్డ్ నింపుతోంది…",
+        today: "ఈరోజు", last: "చివరి నోట్", none: "ఈరోజు ఇంకా నోట్లు లేవు.", noSpeech: "(మాటలు వినిపించలేదు)", numbersHeard: "ఇంగ్లీష్‌లో వినిపించిన నంబర్లు:",
+        complete: "పూర్తయింది", needs_review: "సరిచూడాలి", error: "లోపం", mic: "మైక్రోఫోన్ అందుబాటులో లేదు: ",
+        sub: "చిన్న వాయిస్ నోట్ రికార్డ్ చేయండి. అది సేవ్ అవుతుంది, టెక్స్ట్‌గా రాయబడుతుంది, తర్వాత రికార్డ్‌గా మారుతుంది. అన్నీ ఈ కంప్యూటర్‌లోనే ఉంటాయి." },
 };
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (_) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (_) {} },
 };
-let lang = store.get("vn-lang") === "hi" ? "hi" : "en";
+let lang = Object.hasOwn(T, store.get("vn-lang")) ? store.get("vn-lang") : "en";
 let types = [], type = store.get("vn-type");
 const t = (k) => T[lang][k];
 const status = (text, err) => { $("status").textContent = text || ""; $("status").className = err ? "err" : ""; };

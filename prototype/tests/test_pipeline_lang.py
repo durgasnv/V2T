@@ -127,6 +127,12 @@ def test_hindi_defaults_to_local_hindi_trained_model():
     assert pipeline_module.DEFAULT_HI_MODEL.endswith("models/whisper-hindi-small-ct2")
 
 
+def test_telugu_defaults_to_local_telugu_trained_model():
+    default = pipeline_module.DEFAULT_TE_MODEL
+    assert default.replace("\\", "/").endswith("models/whisper-telugu-small-ct2")
+    assert "te" in pipeline_module.ASR_MODELS
+
+
 def test_missing_local_model_says_how_to_get_it(tmp_path):
     with pytest.raises(FileNotFoundError, match="fetch-models"):
         pipeline_module._load_whisper(str(tmp_path / "models" / "whisper-hindi-small-ct2"))

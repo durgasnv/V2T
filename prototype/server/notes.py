@@ -16,7 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 SAMPLE_RATE = 16000
-LANGUAGES = ("en", "hi")
+LANGUAGES = ("en", "hi", "te")
 # Time zone for capture times, e.g. "Asia/Kolkata". WSL often runs in UTC while Windows does not.
 NOTES_TZ = os.getenv("NOTES_TZ") or None
 ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}/\d{6}-[a-z_]+-[a-z]{2}(-\d+)?$")

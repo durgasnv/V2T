@@ -171,3 +171,11 @@ def test_numbers_pass_failure_keeps_the_transcript(tmp_path):
     assert note["transcript"]["text"] == "Ramesh has come for flat 711"
     assert note["transcript"]["numbers_error"] == "RuntimeError: boom"
     assert note["record"]["status"] == "complete"
+
+
+def test_telugu_note_gets_hint_and_numbers_pass(tmp_path):
+    tk = make_toolkit(tmp_path)
+    note = asyncio.run(tk.run(ONE_SECOND, "gate_entry", "te"))
+    assert note["id"].endswith("-te")
+    assert tk.transcriber.prompts == [tk.schemas["gate_entry"]["hints"]["te"]]
+    assert note["transcript"]["numbers"] == ["711", "9876543210"]
