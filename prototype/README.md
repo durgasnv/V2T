@@ -43,6 +43,13 @@ The first server start downloads the Whisper model (~480 MB). If the download st
 
 ## Run
 
+**One step:** double-click `start.bat` in Windows Explorer, or run `./start.sh` in WSL. It sets up
+Python on the first run, starts Ollama if it isn't running, starts the server and opens the page.
+Ctrl+C stops it. Options: `--extension` (let the Chrome extension use it on any site),
+`--notes` (open the voice notes page).
+
+Or by hand:
+
 ```bash
 # Terminal 1: cleanup model (skip if Ollama already runs as a service)
 ollama serve
