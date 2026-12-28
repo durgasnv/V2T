@@ -31,7 +31,8 @@
       "type": "string",
       "required": false,
       "source": "spoken",
-      "description": "Who was paid, only if said."
+      "description": "Who was paid, only if said.",
+      "person": true
     },
     {
       "name": "paid_at",

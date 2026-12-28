@@ -7,7 +7,7 @@ Hindi has its own word for every number up to 99, so they are all listed.
 import re
 import unicodedata
 
-from numwords import convert
+from numwords import convert, english_letters
 
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
@@ -36,16 +36,28 @@ assert len(set(NUMBERS.values())) == 100
 ENGLISH = {plain(w): v for w, v in {
     "वन": 1, "टू": 2, "थ्री": 3, "फोर": 4, "फ़ोर": 4, "फाइव": 5, "फ़ाइव": 5, "सिक्स": 6,
     "सेवन": 7, "एट": 8, "एइट": 8, "नाइन": 9}.items()}
-SCALES = {plain(w): v for w, v in {"सौ": 100, "सो": 100, "हज़ार": 1000, "हजार": 1000,
-                                    "लाख": 100000, "करोड़": 10**7}.items()}
+# Bigger English numbers too, in the spellings Whisper uses ("टू हंड्रेड फिफ्टी", "सेवन इलेवन").
+ENGLISH_TEENS = {plain(w): v for v, words in enumerate((
+    "टेन", "इलेवन इलेवेन एलेवन", "ट्वेल्व ट्वेल्व्ह ट्वेल्भ", "थर्टीन", "फोर्टीन फ़ोर्टीन",
+    "फिफ्टीन फ़िफ़्टीन", "सिक्सटीन", "सेवनटीन सेवेनटीन सेवेंटीन", "एटीन एइटीन",
+    "नाइनटीन नाइंटीन"), start=10) for w in words.split()}
+ENGLISH_TENS = {plain(w): v for v, words in zip(range(20, 100, 10), (
+    "ट्वेंटी ट्वेन्टी", "थर्टी", "फोर्टी फ़ोर्टी", "फिफ्टी फ़िफ़्टी", "सिक्सटी",
+    "सेवेंटी सेवनटी सेवन्टी", "एटी एइटी", "नाइंटी नाइनटी नाइन्टी")) for w in words.split()}
+SCALES = {plain(w): v for w, v in {
+    "सौ": 100, "सो": 100, "हज़ार": 1000, "हजार": 1000, "लाख": 100000, "करोड़": 10**7,
+    "हंड्रेड": 100, "हन्ड्रेड": 100, "हंड्रड": 100, "थाउज़ेंड": 1000, "थाउज़ंड": 1000,
+    "थाउसेंड": 1000, "थाउज़न्ड": 1000, "थाउज़न": 1000}.items()}
 REPEATS = {plain(w): v for w, v in {"डबल": 2, "ट्रिपल": 3}.items()}
 KINDS = {**{w: ("unit" if v < 10 else "ten" if v % 10 == 0 and v >= 20 else "teen", v)
             for w, v in NUMBERS.items()},
          **{w: ("unit", v) for w, v in ENGLISH.items()},
+         **{w: ("teen", v) for w, v in ENGLISH_TEENS.items()},
+         **{w: ("ten", v) for w, v in ENGLISH_TENS.items()},
          **{w: ("scale", v) for w, v in SCALES.items()},
          **{w: ("repeat", v) for w, v in REPEATS.items()}}
 # "एक" is also "a", "दो" is also "give", "सो" is also "sleep": numbers only next to other numbers.
-NEVER_ALONE = frozenset({"एक", "दो", "सो"})
+NEVER_ALONE = frozenset({"एक", "दो", "सो", "one"})
 
 # Everyday fractions, said before a scale: डेढ़ सौ 150, ढाई हज़ार 2500, साढ़े तीन सौ 350,
 # सवा सौ 125, सवा दो सौ 225, पौने दो सौ 175. Without a scale they are times ("ढाई बजे"): left alone.
@@ -89,7 +101,7 @@ def _tokens(word: str):
     if re.fullmatch(r"[0-9]+", word):
         return [("digits", word)], ""
     kind = KINDS.get(plain(word))
-    return ([kind], "") if kind else None
+    return ([kind], "") if kind else english_letters(word)
 
 
 def _unclear(word: str) -> bool:

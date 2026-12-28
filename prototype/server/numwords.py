@@ -18,6 +18,26 @@ TOKEN = re.compile(r"[^\s,.;:!?।]+")
 Parsed = tuple[list[tuple], str] | None          # (number tokens, case ending stuck to the word)
 
 
+# English number words in English letters: Hindi and Telugu speakers often say numbers in English,
+# and a transcript can carry them that way ("two fifty", "flat seven eleven").
+_ENGLISH_UNITS = "zero one two three four five six seven eight nine".split()
+_ENGLISH_TEENS = "ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
+_ENGLISH_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+ENGLISH_LETTERS = {
+    **{w: ("unit", v) for v, w in enumerate(_ENGLISH_UNITS)},
+    **{w: ("teen", v) for v, w in enumerate(_ENGLISH_TEENS.split(), start=10)},
+    **{w: ("ten", v) for v, w in zip(range(20, 100, 10), _ENGLISH_TENS)},
+    "hundred": ("scale", 100), "thousand": ("scale", 1000),
+    "lakh": ("scale", 100000), "lac": ("scale", 100000), "crore": ("scale", 10**7),
+    "double": ("repeat", 2), "triple": ("repeat", 3),
+}
+
+
+def english_letters(word: str) -> Parsed:
+    kind = ENGLISH_LETTERS.get(word.lower())
+    return ([kind], "") if kind else None
+
+
 class Unclear(ValueError):
     """Number words that don't add up to a number."""
 
@@ -111,7 +131,7 @@ def convert(text: str, parse_word: Callable[[str], Parsed], unclear_word: Callab
             continue
         unclear = any(0 <= k < len(words) and parse_word(words[k].group()) is None
                       and unclear_word(words[k].group()) for k in (i - 1, j))
-        alone = j == i + 1 and words[i].group() in never_alone
+        alone = j == i + 1 and words[i].group().lower() in never_alone
         try:
             digits = None if unclear or alone else _read(tokens)
         except Unclear:

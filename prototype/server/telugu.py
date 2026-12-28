@@ -8,7 +8,7 @@ Everyday spoken forms are rewritten first: "రెండొందలు" (200), 
 """
 import re
 
-from numwords import convert
+from numwords import convert, english_letters
 
 TELUGU_DIGITS = str.maketrans("౦౧౨౩౪౫౬౭౮౯", "0123456789")
 
@@ -29,13 +29,24 @@ TENS = {
     "ఏభై": 50, "అరవై": 60, "డెబ్బై": 70, "డెబ్భై": 70, "ఎనభై": 80, "ఎనబై": 80, "తొంభై": 90,
     "తొంబై": 90,
 }
-SCALES = {"వంద": 100, "నూరు": 100, "వెయ్యి": 1000, "వేయి": 1000, "లక్ష": 100000}
+# Bigger English numbers too, in the spellings Whisper uses ("టూ హండ్రెడ్ ఫిఫ్టీ", "సెవెన్ ఇలెవెన్").
+# Kept apart from TEENS/TENS so their shortened forms don't mark Telugu words as unclear.
+ENGLISH_TEENS = {w: v for v, words in enumerate((
+    "టెన్", "ఇలెవెన్ ఎలెవెన్ ఇలవెన్", "ట్వెల్వ్", "థర్టీన్", "ఫోర్టీన్", "ఫిఫ్టీన్", "సిక్స్టీన్",
+    "సెవెంటీన్ సెవెన్టీన్", "ఎయిటీన్ ఏటీన్", "నైంటీన్ నైన్టీన్"), start=10) for w in words.split()}
+ENGLISH_TENS = {w: v for v, words in zip(range(20, 100, 10), (
+    "ట్వెంటీ ట్వెంటి", "థర్టీ", "ఫోర్టీ ఫార్టీ", "ఫిఫ్టీ", "సిక్స్టీ", "సెవెంటీ సెవెన్టీ",
+    "ఎయిటీ ఏటీ", "నైంటీ నైన్టీ")) for w in words.split()}
+SCALES = {"వంద": 100, "నూరు": 100, "వెయ్యి": 1000, "వేయి": 1000, "లక్ష": 100000,
+          "హండ్రెడ్": 100, "హండ్రడ్": 100, "హన్డ్రెడ్": 100,
+          "థౌజండ్": 1000, "థౌజెండ్": 1000, "తౌజండ్": 1000, "థౌసండ్": 1000}
 # "hundreds", "thousands": only a number when a count comes before them.
 PLURAL_SCALES = {"వందల": 100, "వందలు": 100, "వేల": 1000, "వేలు": 1000,
                  "లక్షల": 100000, "లక్షలు": 100000}
 REPEATS = {"డబుల్": 2, "ట్రిపుల్": 3}
 KINDS = {word: (kind, value)
          for kind, words in (("unit", UNITS), ("teen", TEENS), ("ten", TENS), ("scale", SCALES),
+                             ("teen", ENGLISH_TEENS), ("ten", ENGLISH_TENS),
                              ("scales", PLURAL_SCALES), ("repeat", REPEATS), ("one-scale", {"నూట": 100}))
          for word, value in words.items()}
 SUFFIXES = ("లోకి", "లోని", "కి", "కు", "లో", "ని", "ను", "తో")
@@ -74,7 +85,7 @@ def _tokens(word: str):
         return [("digits", word)], ""
     match = _NUMBER.fullmatch(word)
     if not match:
-        return None
+        return english_letters(word)
     return [KINDS[w] for w in re.findall(_WORD, match[1])], match[2] or ""
 
 

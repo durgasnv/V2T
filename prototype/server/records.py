@@ -205,6 +205,8 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
                 value = to_digits(value).strip(INVISIBLE_JOINERS)
             if f["type"] == "string" and _only_address_words(value):
                 value = None
+            elif f.get("person") and any(c.isdigit() for c in value):
+                value = None                         # "number 9876543210" is not a name
         if value is None or value == "":
             fields[name] = None
             if f.get("required"):

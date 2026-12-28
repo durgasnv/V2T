@@ -142,7 +142,7 @@ today's notes with playback.
 
 **Adding a record type** = adding a file `schemas/<name>.json` (no code). Each field has
 `name`, `description` (shown to the AI), `type` (`string` / `integer` / `number`), `required`,
-optional `pattern` and `digits_only`, and `source` (`spoken`, or `capture_time` to fill it from
+optional `pattern`, `digits_only` and `person` (a name: a value with digits in it is dropped), and `source` (`spoken`, or `capture_time` to fill it from
 the recording time). Add `en`, `hi` and `te` examples (the AI sees the
 English and Hindi ones for every note, the Telugu ones for Telugu notes; keep those to two) and `hints`: one short line per language with the words this kind of note
 uses ("flat number, phone number"). Whisper gets the hint as context, which fixes mishearings
@@ -194,6 +194,17 @@ it answer English notes in Hindi script.
 On 25 made-up slang notes (text, not audio): every amount is right (was 3/12 Hindi, 5/13 Telugu
 fully right; now 7/12 and 8/13). What is left is the AI mixing up who was paid with what for
 ("दूधवाले को", "పాల అబ్బాయికి"), or rewording the reason, which gets flagged.
+
+**English inside Hindi and Telugu notes.** People switch to English for numbers and some words
+("Uber driver को fifteen hundred दिए", "flat seven eleven"). The Hindi and Telugu models usually
+write that English in their own script ("टू हंड्रेड फिफ्टी", "సెవెన్ ఇలెవెన్"). The rules used to
+know only English 0-9, so "दो हज़ार फाइव हंड्रेड" (2500) became "2005 हंड्रेड", a wrong number the
+checker would have accepted. Now both readers know English teens, tens, hundred and thousand in
+their script (with common spellings) and in English letters, and pairs like "seven eleven" (711)
+and "two fifty" (250). A name with digits in it ("number 9876543210", which the AI really gave as a
+visitor) is dropped, so that note is now flagged. On 13 made-up mixed notes (text, not audio):
+8 fully right (was 4) and every number right. The AI sometimes writes "डिलीवरी" back as
+"delivery", which the checker flags, and still mixes up who was paid with what for.
 On 16 public news-style clips (FLEURS `te_in`, 2026-12-13) about a third of words differed from the
 reference, partly word spacing, and 5–6 of 8 numbers were right. It has **not been measured on real
 gate or expense notes yet**: record `tools/eval_sentences_te.txt`, then run

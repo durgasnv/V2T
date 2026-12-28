@@ -89,3 +89,19 @@ def test_separate_numbers_are_not_glued(said, expected):
 ])
 def test_left_alone(said):
     assert words_to_digits(said) == said
+
+
+@pytest.mark.parametrize("said, expected", [
+    ("ఫ్లాట్ సెవెన్ ఇలెవెన్", "ఫ్లాట్ 711"),          # "seven eleven", said in pairs
+    ("టూ హండ్రెడ్ ఫిఫ్టీ రూపాయలు", "250 రూపాయలు"),
+    ("టూ ఫిఫ్టీ", "250"),
+    ("ఫిఫ్టీన్ హండ్రెడ్", "1500"),
+    ("టూ థౌజండ్ అయింది", "2000 అయింది"),
+    ("ట్వెంటీ ఫైవ్", "25"),
+    ("రెండు వేల ఫైవ్ హండ్రెడ్", "2500"),           # Telugu and English in one number
+    ("నైంటీ నైన్", "99"),
+    ("two fifty రూపాయలు", "250 రూపాయలు"),          # English letters inside a Telugu transcript
+    ("Two Thousand Five Hundred", "2500"),
+])
+def test_english_numbers_inside_telugu(said, expected):
+    assert words_to_digits(said) == expected

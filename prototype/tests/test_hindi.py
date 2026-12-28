@@ -63,3 +63,22 @@ def test_digits_said_one_by_one(said, expected):
 ])
 def test_left_alone(said):
     assert words_to_digits(said) == said
+
+
+@pytest.mark.parametrize("said, expected", [
+    ("फ्लैट नंबर सेवन इलेवन", "फ्लैट नंबर 711"),          # "seven eleven", said in pairs
+    ("टू हंड्रेड फिफ्टी रुपये दिए", "250 रुपये दिए"),
+    ("टू फिफ्टी रुपये", "250 रुपये"),
+    ("फिफ्टीन हंड्रेड का बिल", "1500 का बिल"),
+    ("फ़िफ़्टीन हन्ड्रेड", "1500"),
+    ("टू थाउज़ेंड का रिचार्ज", "2000 का रिचार्ज"),
+    ("टू थाउजेंड", "2000"),
+    ("ट्वेंटी फाइव रुपये", "25 रुपये"),
+    ("दो हज़ार फाइव हंड्रेड", "2500"),             # Hindi and English in one number
+    ("नाइनटी नाइन", "99"),
+    ("two fifty रुपये", "250 रुपये"),              # English letters inside a Hindi transcript
+    ("flat seven eleven", "flat 711"),
+    ("Two Thousand Five Hundred", "2500"),
+])
+def test_english_numbers_inside_hindi(said, expected):
+    assert words_to_digits(said) == expected

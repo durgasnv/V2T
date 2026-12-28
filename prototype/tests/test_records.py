@@ -326,3 +326,17 @@ def test_telugu_record_end_to_end():
     chat = FakeChat(json.dumps(te_gate(flat="104"), ensure_ascii=False))
     record = asyncio.run(extract_record(TE_FLAT, GATE, "te", TS, chat=chat))
     assert record["status"] == "needs_review"
+
+
+@pytest.mark.parametrize("schema, field", [(GATE, "visitor_name"), (GATE, "meeting"),
+                                           (EXPENSE, "paid_to")])
+def test_people_fields_are_marked_as_names(schema, field):
+    assert next(f for f in schema["fields"] if f["name"] == field).get("person") is True
+
+
+def test_a_name_with_digits_is_not_a_name():
+    """The real failure: a Telugu visitor came back as "number 9876543210", marked complete."""
+    said = "నా number 9876543210, ఫ్లాట్ 711"
+    raw = te_gate(visitor_name="number 9876543210", flat="711", phone="9876543210")
+    fields, problems = validate(raw, GATE, said, TS, language="te")
+    assert fields["visitor_name"] is None and problems == ["visitor_name: not said"]

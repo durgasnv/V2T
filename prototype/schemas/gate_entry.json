@@ -17,14 +17,16 @@
       "type": "string",
       "required": true,
       "source": "spoken",
-      "description": "Name of the person who came to the gate, exactly as said. If they speak about themselves (\"my name is X\"), it is X."
+      "description": "Name of the person who came to the gate, exactly as said. If they speak about themselves (\"my name is X\"), it is X.",
+      "person": true
     },
     {
       "name": "meeting",
       "type": "string",
       "required": false,
       "source": "spoken",
-      "description": "Name of the resident the visitor came to meet, only if said."
+      "description": "Name of the resident the visitor came to meet, only if said.",
+      "person": true
     },
     {
       "name": "flat",
