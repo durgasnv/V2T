@@ -14,13 +14,26 @@ from pathlib import Path
 
 from notes import now_iso
 from pipeline import digit_groups, ollama_chat
-from telugu import words_to_digits
+import hindi
+import telugu
 
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 FIELD_TYPES = {"string", "integer", "number"}
 SOURCES = {"spoken", "capture_time"}
 INVISIBLE_JOINERS = "\u200c\u200d"
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+# Number words -> digits by rules, before the LLM sees the transcript and when checking its answer.
+WORDS_TO_DIGITS = {"te": telugu.words_to_digits, "hi": hindi.words_to_digits}
+# How people call out to someone or show surprise. On their own they are not a name or a reason:
+# the local LLM put "రా" (hey), "బాబోయ్" (oh my) and "डेढ़" (one and a half) in the paid-to field.
+# Checked in code, not told to the LLM: a prompt rule listing them made qwen2.5:3b answer
+# English notes in Hindi script ("Ramesh" -> "रमेश").
+ADDRESS_WORDS = {hindi.plain(w) for w in (
+    "भैया भइया भाई भाईसाहब दीदी आंटी अंकल जी यार अरे अबे ओए ओये बाबू साहब मैडम सर बेटा अम्मा "
+    "రా రే రో అన్నా అన్న అన్నయ్య అక్కా అక్క బాబు బాబోయ్ అయ్యో అమ్మో అమ్మా గారు ఆంటీ అంకుల్ "
+    "సార్ మేడమ్ ఏంటి ఏమిటి అరే ఒరేయ్ ఏరా బ్రో బావ "
+    "bhaiya bhaiyya bhai didi aunty uncle ji yaar yar arre abey babu sahab sir madam anna akka "
+    "ra garu bro boss hey").split()}
 
 EXTRACTION_RULES = (
     "You turn a transcript of a short voice note into a JSON record of type '{title}'. "
@@ -100,8 +113,8 @@ def build_extraction_messages(transcript: str, schema: dict, language: str,
             {"role": "user", "content": f"Transcript: «{example['transcript']}»"},
             {"role": "assistant", "content": json.dumps(example["fields"], ensure_ascii=False)},
         ]
-    if language == "te":
-        transcript = words_to_digits(transcript)
+    if language in WORDS_TO_DIGITS:
+        transcript = WORDS_TO_DIGITS[language](transcript)
     content = f"Transcript: «{transcript}»"
     if numbers:
         content += ("\nNumbers an English speech model heard in the same audio (use them when the "
@@ -160,18 +173,25 @@ def _without_joiners(text: str) -> str:
     return text.translate(dict.fromkeys(map(ord, INVISIBLE_JOINERS)))
 
 
+def _only_address_words(value: str) -> bool:
+    words = [hindi.plain(w) for w in _normalise(value).split()]
+    return bool(words) and all(w in ADDRESS_WORDS for w in words)
+
+
 def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
              numbers=(), language: str | None = None) -> tuple[dict, list[str]]:
     """Check the model's answer against the transcript -> (clean fields, problems).
 
-    Telugu is checked more strictly: number words are converted by rules first, so EVERY number in
-    the record must be one that was heard. (The LLM turned "five hundred three" into 402.)
+    Telugu and Hindi are checked more strictly: number words are converted by rules first, so EVERY
+    number in the record must be one that was heard. (The LLM turned Telugu "five hundred three"
+    into 402, and Hindi डेढ़ सौ, one and a half hundred, into 100.)
     """
     fields, problems = {}, []
-    telugu = language == "te"
-    if telugu:
-        transcript = _without_joiners(words_to_digits(transcript))
-    heard_numbers = {*digit_groups(transcript, shortest=1), *numbers} if telugu else set()
+    to_digits = WORDS_TO_DIGITS.get(language)
+    strict = to_digits is not None
+    if strict:
+        transcript = _without_joiners(to_digits(transcript))
+    heard_numbers = {*digit_groups(transcript, shortest=1), *numbers} if strict else set()
     heard = _normalise(" ".join([transcript, *numbers]))
     for f in schema["fields"]:
         name = f["name"]
@@ -181,8 +201,10 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
         value = raw.get(name)
         if isinstance(value, str):
             value = value.strip()
-            if telugu:
-                value = words_to_digits(value).strip(INVISIBLE_JOINERS)
+            if strict:
+                value = to_digits(value).strip(INVISIBLE_JOINERS)
+            if f["type"] == "string" and _only_address_words(value):
+                value = None
         if value is None or value == "":
             fields[name] = None
             if f.get("required"):
@@ -208,12 +230,12 @@ def validate(raw: dict, schema: dict, transcript: str, captured_at: str,
                 fields[name] = value
                 problems.append(f"{name}: invalid format")
                 continue
-            if _not_heard(_without_joiners(value) if telugu else value, f, heard):
+            if _not_heard(_without_joiners(value) if strict else value, f, heard):
                 fields[name] = value
                 problems.append(f"{name}: not found in transcript")
                 continue
         fields[name] = value
-        if telugu and not heard_numbers.issuperset(digit_groups(str(value), shortest=1)):
+        if strict and not heard_numbers.issuperset(digit_groups(str(value), shortest=1)):
             problems.append(f"{name}: not found in transcript")
     return fields, problems
 

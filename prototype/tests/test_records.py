@@ -266,9 +266,60 @@ def test_telugu_name_with_invisible_joiner():
     assert fields["meeting"] == "అనిల్" and problems == []
 
 
-def test_number_check_is_stricter_only_for_telugu():
+def test_number_check_is_strict_for_hindi_and_telugu_only():
     raw = {"visitor_name": "रमेश", "flat": "402"}
-    assert validate(raw, GATE, "रमेश फ्लैट पांच सौ तीन", TS, language="hi")[1] == []
+    problems = validate(raw, GATE, "रमेश फ्लैट पांच सौ तीन", TS, language="hi")[1]
+    assert problems == ["flat: not found in transcript"]
+    raw = {"visitor_name": "Ramesh", "flat": "402"}
+    assert validate(raw, GATE, "Ramesh flat five hundred three", TS, language="en")[1] == []
+
+
+# ---- Everyday speech: fractions and words of address ----------------------------------------
+@pytest.mark.parametrize("said, amount, ok", [
+    ("डेढ़ सौ रुपये दिए दूधवाले को", 150, True),
+    ("डेढ़ सौ रुपये दिए दूधवाले को", 100, False),          # what the local AI really answered
+    ("ढाई सौ का पेट्रोल डलवाया", 1300, False),
+    ("साढ़े तीन सौ रुपये गए सब्ज़ी में", 350, True),
+])
+def test_hindi_amounts(said, amount, ok):
+    raw = {"amount": amount, "purpose": "पेट्रोल", "paid_to": None}
+    problems = [p for p in validate(raw, EXPENSE, said, TS, language="hi")[1]
+                if not p.startswith("purpose")]
+    assert problems == ([] if ok else ["amount: not found in transcript"])
+
+
+def test_hindi_number_words_reach_the_model_as_digits():
+    said = "डेढ़ सौ रुपये दिए दूधवाले को"
+    assert "150 रुपये" in build_extraction_messages(said, EXPENSE, "hi")[-1]["content"]
+
+
+@pytest.mark.parametrize("language, said, value", [
+    ("te", "కూరగాయలకి మూడొందలు పోయాయి రా", "రా"),
+    ("te", "రీఛార్జ్ కి రెండు వేలు అయింది బాబోయ్", "బాబోయ్"),
+    ("hi", "अरे यार, दो हज़ार का रिचार्ज", "यार"),
+    ("hi", "भैया को पचास रुपये दिए", "भैया"),
+    ("en", "paid fifty to the auto bhaiya", "bhaiya"),
+])
+def test_a_word_of_address_alone_is_not_a_name(language, said, value):
+    raw = {"amount": None, "purpose": "x", "paid_to": value}
+    fields, _problems = validate(raw, EXPENSE, said, TS, language=language)
+    assert fields["paid_to"] is None
+
+
+@pytest.mark.parametrize("value", ["ऑटो वाले भैया", "ఆటో అన్న", "लक्ष्मी दीदी", "Ramesh bhaiya"])
+def test_a_name_with_a_word_of_address_is_kept(value):
+    said = f"{value} 50"
+    raw = {"amount": 50, "purpose": None, "paid_to": value}
+    fields, _problems = validate(raw, EXPENSE, said, TS)
+    assert fields["paid_to"] == value
+
+
+def test_required_word_of_address_alone_is_not_said():
+    said = "అన్నా, 711 కి వచ్చాడు"
+    _fields, problems = validate(te_gate(visitor_name="అన్నా", flat="711"), GATE, said, TS,
+                                language="te")
+    assert problems == ["visitor_name: not said"]
+
 
 
 def test_telugu_record_end_to_end():

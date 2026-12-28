@@ -53,6 +53,22 @@ def test_digits_and_mixtures(said, expected):
 
 
 @pytest.mark.parametrize("said, expected", [
+    ("పెట్రోల్ కి రెండొందల యాభై అయింది", "పెట్రోల్ కి 250 అయింది"),
+    ("కూరగాయలకి మూడొందలు పోయాయి", "కూరగాయలకి 300 పోయాయి"),
+    ("ఐదొందలు ఇచ్చాను", "500 ఇచ్చాను"),
+    ("ఐదొందలకి", "500కి"),
+    ("తొమ్మిదొందల తొంభై", "990"),
+    ("కరెంట్ బిల్లు వెయ్యిన్నర కట్టాను", "కరెంట్ బిల్లు 1500 కట్టాను"),
+    ("వందన్నర", "150"),
+    ("లక్షన్నర", "150000"),
+    ("రెండున్నర వేలు", "2500"),
+    ("రెండున్నర వందలు ఇచ్చాను", "250 ఇచ్చాను"),
+])
+def test_everyday_spoken_forms(said, expected):
+    assert words_to_digits(said) == expected
+
+
+@pytest.mark.parametrize("said, expected", [
     ("వంద రెండు వందలు", "100, 200"),
     ("రెండు మూడు వందలు", "2, 300"),
 ])
@@ -61,7 +77,7 @@ def test_separate_numbers_are_not_glued(said, expected):
 
 
 @pytest.mark.parametrize("said", [
-    "రెండున్నర వందలు ఇచ్చాను",          # 250: "half" is not handled, so don't offer 100
+    "రెండున్నర గంటలు",                  # two and a half hours: not an amount
     "ఐదు వందల ఇరవయ్యైదు",                # 525 in a joined spelling: don't offer 500
     "ఫ్లాట్ ఎన్ని వందల రెండు",           # 802 misheard (real audio): don't offer 102
     "వందల మంది వచ్చారు",                 # "hundreds of people"

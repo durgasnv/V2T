@@ -178,8 +178,22 @@ and the page shows them under the transcript. Adds ~4–5 s.
 English numbers pass. Two things differ, because the local AI turned "ఐదు వందల మూడు" (503) into flat 402:
 number words are turned into digits by rules (`server/telugu.py`) before the AI sees them, and a
 record is `needs_review` if it has any number that wasn't heard. Forms the rules don't know
-("రెండున్నర వందలు") stay in words, so they get flagged, not guessed. The saved transcript keeps
-what Whisper wrote.
+stay in words, so they get flagged, not guessed. The saved transcript keeps what Whisper wrote.
+
+**Everyday speech in Hindi and Telugu notes.** People say amounts the casual way, and the local AI
+got them wrong without any warning: डेढ़ सौ (150) became 100, ढाई सौ (250) became 1300, साढ़े तीन सौ
+(350) became 300, రెండొందల యాభై (250) became 50, and ఐదొందలు (500) / వెయ్యిన్నర (1500) were lost.
+Now Hindi gets the same rules as Telugu (`server/hindi.py`: every number word up to 99, सौ/हज़ार/
+लाख/करोड़, डेढ़/ढाई/साढ़े/सवा/पौने before a scale, डबल/ट्रिपल, English digits in Devanagari), and
+Telugu also reads the short forms (రెండొందలు, ఐదొందలు) and "and a half" (వెయ్యిన్నర, రెండున్నర
+వేలు). Both share one reader, `server/numwords.py`. Hindi notes are now checked as strictly as
+Telugu ones. Words that only call out or show surprise (भैया, यार, అన్నా, రా, బాబోయ్, bro…) are
+never kept as a name or reason on their own (`ADDRESS_WORDS` in `server/records.py`): "ऑटो वाले
+भैया" stays, a lone "రా" doesn't. This is checked in code: telling the AI about these words made
+it answer English notes in Hindi script.
+On 25 made-up slang notes (text, not audio): every amount is right (was 3/12 Hindi, 5/13 Telugu
+fully right; now 7/12 and 8/13). What is left is the AI mixing up who was paid with what for
+("दूधवाले को", "పాల అబ్బాయికి"), or rewording the reason, which gets flagged.
 On 16 public news-style clips (FLEURS `te_in`, 2026-12-13) about a third of words differed from the
 reference, partly word spacing, and 5–6 of 8 numbers were right. It has **not been measured on real
 gate or expense notes yet**: record `tools/eval_sentences_te.txt`, then run

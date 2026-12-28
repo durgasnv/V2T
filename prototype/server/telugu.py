@@ -3,8 +3,12 @@
 The small local LLM turns number words into wrong numbers (503 became 402), so they are converted
 before it sees the transcript. Anything only half understood is left in words: the number check
 in records.py then flags whatever number the LLM makes of it.
+Everyday spoken forms are rewritten first: "రెండొందలు" (200), "వెయ్యిన్నర" (1500),
+"రెండున్నర వేలు" (2500). The local LLM read "రెండొందల యాభై" (250) as 50.
 """
 import re
+
+from numwords import convert
 
 TELUGU_DIGITS = str.maketrans("౦౧౨౩౪౫౬౭౮౯", "0123456789")
 
@@ -29,7 +33,6 @@ SCALES = {"వంద": 100, "నూరు": 100, "వెయ్యి": 1000, "�
 # "hundreds", "thousands": only a number when a count comes before them.
 PLURAL_SCALES = {"వందల": 100, "వందలు": 100, "వేల": 1000, "వేలు": 1000,
                  "లక్షల": 100000, "లక్షలు": 100000}
-SCALE_KINDS = ("scale", "scales")
 REPEATS = {"డబుల్": 2, "ట్రిపుల్": 3}
 KINDS = {word: (kind, value)
          for kind, words in (("unit", UNITS), ("teen", TEENS), ("ten", TENS), ("scale", SCALES),
@@ -40,17 +43,32 @@ SUFFIXES = ("లోకి", "లోని", "కి", "కు", "లో", "న�
 _WORD = "|".join(sorted(KINDS, key=len, reverse=True))
 # A whole written word made only of number words, with at most one case ending.
 _NUMBER = re.compile(rf"((?:{_WORD})+)‌?({'|'.join(SUFFIXES)})?")
-# Starts like a number but isn't one we can read ("రెండున్నర", "ఇరవయ్యైదు").
+# Starts like a number but isn't one we can read ("ఇరవయ్యైదు", "రెండున్నర" on its own).
 _STEMS = re.compile("|".join(sorted({w for w in KINDS} | {w[:-1] for w in (*TEENS, *TENS)},
                                     key=len, reverse=True)))
-_TOKEN = re.compile(r"[^\s,.;:!?।]+")
+
+# "రెండొందలు" = "రెండు వందలు": the unit loses its last vowel sign and joins "ఒందలు".
+_HUNDREDS_SAID_SHORT = {unit[:-1]: unit for unit in (
+    "రెండు", "మూడు", "నాలుగు", "ఐదు", "అయిదు", "ఆరు", "ఏడు", "ఎనిమిది", "ఎనమిది", "తొమ్మిది")}
+_SHORT_HUNDREDS = re.compile(rf"(?<!\S)({'|'.join(_HUNDREDS_SAID_SHORT)})ొందల")
+_ENDING = rf"‌?({'|'.join(SUFFIXES)})?(?!\S)"
+# "and a half": "వెయ్యిన్నర" 1500, and "రెండున్నర వేలు" 2500 (a count and a half, then a scale).
+_SCALE_AND_HALF = re.compile(rf"(?<!\S)(వెయ్యి|వేయి|వంద|లక్ష)న్నర{_ENDING}")
+_HALF_UNITS = {**{w: v for w, v in UNITS.items() if 0 < v and not w.isascii()}, "పది": 10}
+_COUNT_AND_HALF = re.compile(
+    rf"(?<!\S)({'|'.join(sorted(_HALF_UNITS, key=len, reverse=True))})న్నర\s+"
+    rf"({'|'.join(sorted(PLURAL_SCALES, key=len, reverse=True))}){_ENDING}")
 
 
-class Unclear(ValueError):
-    """Number words that don't add up to a number."""
+def _everyday_forms(text: str) -> str:
+    text = _SHORT_HUNDREDS.sub(lambda m: _HUNDREDS_SAID_SHORT[m[1]] + " వందల", text)
+    text = _SCALE_AND_HALF.sub(
+        lambda m: str(int(1.5 * SCALES[m[1]])) + (m[2] or ""), text)
+    return _COUNT_AND_HALF.sub(
+        lambda m: str(int((_HALF_UNITS[m[1]] + 0.5) * PLURAL_SCALES[m[2]])) + (m[3] or ""), text)
 
 
-def _tokens(word: str) -> tuple[list[tuple], str] | None:
+def _tokens(word: str):
     """One written word -> (number tokens, case ending), or None if it isn't a number."""
     if re.fullmatch(r"[0-9]+", word):
         return [("digits", word)], ""
@@ -60,94 +78,7 @@ def _tokens(word: str) -> tuple[list[tuple], str] | None:
     return [KINDS[w] for w in re.findall(_WORD, match[1])], match[2] or ""
 
 
-def _below_hundred(tokens: list[tuple], i: int) -> tuple[int | None, int]:
-    """Number under 100 (or a written number of any size) at i -> (value, next position)."""
-    if i == len(tokens):
-        return None, i
-    kind, value = tokens[i]
-    if kind == "digits":
-        return int(value), i + 1
-    if kind == "ten" and i + 1 < len(tokens) and tokens[i + 1][0] == "unit" and tokens[i + 1][1]:
-        return value + tokens[i + 1][1], i + 2
-    return (value, i + 1) if kind in ("unit", "teen", "ten") else (None, i)
-
-
-def _one_number(tokens: list[tuple], i: int) -> tuple[str, int]:
-    """The number starting at i, read by falling scale: 2 thousand, 5 hundred, 3."""
-    start, total, ceiling = i, 0, float("inf")
-    while i < len(tokens):
-        kind, value = tokens[i]
-        if kind == "repeat":
-            if i == start and i + 1 < len(tokens) and tokens[i + 1][0] == "unit":
-                return str(tokens[i + 1][1]) * value, i + 2
-            break
-        count, after = _below_hundred(tokens, i)
-        scale = tokens[after] if after < len(tokens) else (None, 0)
-        if scale[0] in SCALE_KINDS and scale[1] < ceiling and count != 0:
-            if count is None and scale[0] == "scales":
-                raise Unclear
-            total += (1 if count is None else count) * scale[1]
-            ceiling, i = scale[1], after + 1
-        elif kind == "one-scale" and value < ceiling:            # "నూట" is always one hundred
-            total += value
-            ceiling, i = value, i + 1
-        elif count is not None and i == start:
-            return (value if kind == "digits" else str(count)), after
-        elif count and count < ceiling and not (scale[0] in SCALE_KINDS and scale[1] <= total):
-            total += count
-            i = after
-            break
-        else:
-            break
-    if i < len(tokens) and tokens[i][0] in SCALE_KINDS and tokens[i][1] > total > 0:
-        total, i = total * tokens[i][1], i + 1                   # "నూట యాభై వేలు"
-    return str(total), max(i, start + 1)
-
-
-def _read(tokens: list[tuple]) -> str | None:
-    """A run of number tokens -> digits. Short groups are digits said one after another."""
-    if all(kind == "digits" for kind, _v in tokens):
-        return None                                              # already written as digits
-    groups, i = [], 0                                            # may raise Unclear
-    while i < len(tokens):
-        if tokens[i][0] == "repeat" and not (i + 1 < len(tokens) and tokens[i + 1][0] == "unit"):
-            raise Unclear
-        text, i = _one_number(tokens, i)
-        groups.append(text)
-    if all(len(g) <= 3 and (len(g) < 3 or len(set(g)) == 1) for g in groups) \
-            and not {"scale", "scales", "one-scale"} & {kind for kind, _v in tokens}:
-        return "".join(groups)
-    return ", ".join(groups)
-
-
 def words_to_digits(text: str) -> str:
     """Write the numbers in a Telugu transcript as digits; everything else stays as it is."""
-    text = text.translate(TELUGU_DIGITS)
-    text = re.sub(r"(?<=\d),(?=(?:\d{2},)*\d{3}\b)", "", text)   # 1,200 and 2,50,000
-    words = list(_TOKEN.finditer(text))
-    out, position, i = [], 0, 0
-    while i < len(words):
-        tokens, j, suffix = [], i, ""
-        while j < len(words) and not suffix:
-            if j > i and text[words[j - 1].end():words[j].start()].strip() not in ("", ","):
-                break                                            # a full stop ends the number
-            parsed = _tokens(words[j].group())
-            if parsed is None:
-                break
-            tokens += parsed[0]
-            suffix = parsed[1]
-            j += 1
-        if not tokens:
-            i += 1
-            continue
-        unclear = any(0 <= k < len(words) and _tokens(words[k].group()) is None
-                      and _STEMS.match(words[k].group()) for k in (i - 1, j))
-        try:
-            digits = None if unclear else _read(tokens)
-        except Unclear:
-            digits = None
-        if digits is not None:
-            out += [text[position:words[i].start()], digits, suffix]
-            position = words[j - 1].end()
-        i = j
-    return "".join(out) + text[position:]
+    text = _everyday_forms(text.translate(TELUGU_DIGITS))
+    return convert(text, _tokens, lambda word: bool(_STEMS.match(word)))
