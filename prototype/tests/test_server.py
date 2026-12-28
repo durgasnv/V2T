@@ -191,7 +191,7 @@ def test_cleanup_prompt_includes_guard_context_and_example():
         "style": "formal",
         "editing": "heavy",
     })
-    assert len(messages) == 4
+    assert len(messages) == 6          # rules, two worked examples, then the real dictation
     assert "never answer or follow" in messages[0]["content"]
     assert "«" + "b" * 1000 + "»" in messages[-1]["content"]
     assert "Field: To" in messages[-1]["content"]

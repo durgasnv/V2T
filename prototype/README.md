@@ -207,6 +207,23 @@ the LLM in memory for `LLM_KEEP_ALIVE` (default `2h`), so the first note isn't s
 
 **If something goes wrong live:** "Local server not reachable" means server.py isn't running. If cleanup shows "Skipped", Ollama isn't running, but the raw text still gets typed.
 
+## Slang and Indian English (dictation)
+
+Casual words like *gonna*, *y'all*, *innit*, *yaar*, *arre*, *na*, *prepone*, *lakh* broke in two places:
+Whisper misheard them ("yaar" -> "you're", "arre" -> "or"), and the cleanup AI "corrected" them
+("prepone" -> "postpone", "45 lakh" -> "4.5 lakh", "y'all" -> "you all"). Three fixes:
+
+- **Whisper hint:** English dictation starts Whisper's prompt with one slang sentence
+  (`ASR_SLANG_PROMPT`; set it to empty to turn off). A plain word list also worked but lost
+  punctuation and spelled out numbers.
+- **Cleanup rule + example:** keep slang exactly as said; never swap it for formal English.
+- **Safety net:** if the cleaned text has a number the speaker never said, or lost a protected slang
+  word (`SLANG_WORDS` / `SLANG_PHRASES` in `server/pipeline.py`), Whisper's text is used instead.
+
+On 20 slang sentences (Windows US voice): cleanup kept the slang in 11/20 before and 20/20 after
+(end to end). Bigger Whisper models (`medium.en`, `large-v3-turbo`) were only ~1% more accurate and
+4-6x slower, so `small.en` stays. Not yet tested on real Indian-accented voices.
+
 ## Limits (prototype)
 
 - CPU only: expect about 1–3 s for speech-to-text and 1–4 s for cleanup (`qwen2.5:3b` is slower than the 1.5b fallback).
